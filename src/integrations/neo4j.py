@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 
 from src.config import get_settings
@@ -11,6 +12,14 @@ from src.models.graph import Relation
 class Neo4jGraphStore:
     def __init__(self) -> None:
         from neo4j import AsyncGraphDatabase
+
+        if not os.environ.get("SSL_CERT_FILE"):
+            try:
+                import certifi
+
+                os.environ["SSL_CERT_FILE"] = certifi.where()
+            except ImportError:
+                pass
 
         settings = get_settings()
         if not settings.neo4j_uri or not settings.neo4j_password:

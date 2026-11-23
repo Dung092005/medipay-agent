@@ -1,6 +1,7 @@
 from src.models.graph import RetrievalResult
 from src.services.retrieval import (
     decompose_query,
+    detect_jurisdiction,
     extract_document_numbers,
     is_metadata_question,
     is_simple_status_metadata_question,
@@ -8,7 +9,9 @@ from src.services.retrieval import (
     normalize_identifier,
     policy_response,
     requires_evidence_verification,
+    rerank_legal_candidates,
     retrieval_intent,
+    route_retrieval_channels,
     semantic_document_focus,
     weighted_rrf,
 )
@@ -124,3 +127,137 @@ def test_semantic_document_focus_retains_neighbouring_answer_passages():
 
     assert [item.chunk_id for item in focused] == ["scope", "preamble", "answer"]
     assert "answer" in [item.chunk_id for item in fused]
+
+
+def test_rerank_boosts_explicit_hanoi_and_demotes_other_local_provinces():
+    hanoi = RetrievalResult(
+        chunk_id="hn-1",
+        document_id="doc-hn",
+        document_number="19/2025/NQ-HĐND",
+        document_type="Nghị quyết",
+        issuer="HĐND thành phố Hà Nội",
+        jurisdiction="Địa phương",
+        province="Hà Nội",
+        title="Nghị quyết số 19/2025/NQ-HĐND quy định mức hỗ trợ đóng BHYT tại Hà Nội",
+        content="Hỗ trợ 100% mức đóng bảo hiểm y tế cho các đối tượng thuộc hộ cận nghèo trên địa bàn Hà Nội.",
+        score=0.72,
+    )
+    national = RetrievalResult(
+        chunk_id="nat-1",
+        document_id="doc-nat",
+        document_number="188/2025/NĐ-CP",
+        document_type="Nghị định",
+        issuer="Chính phủ",
+        jurisdiction="Trung ương",
+        province="",
+        title="Nghị định số 188/2025/NĐ-CP hướng dẫn Luật Bảo hiểm y tế",
+        content="UBND tỉnh trình HĐND quyết định mức hỗ trợ đóng bảo hiểm y tế cho các đối tượng.",
+        score=0.75,
+    )
+    other_prov = RetrievalResult(
+        chunk_id="other-1",
+        document_id="doc-cm",
+        document_number="15/2025/NQ-HĐND",
+        document_type="Nghị quyết",
+        issuer="HĐND tỉnh Cà Mau",
+        jurisdiction="Địa phương",
+        province="Cà Mau",
+        title="Nghị quyết số 15/2025/NQ-HĐND hỗ trợ đóng BHYT tỉnh Cà Mau",
+        content="Hỗ trợ mức đóng bảo hiểm y tế cho đối tượng trên địa bàn tỉnh Cà Mau.",
+        score=0.74,
+    )
+
+    ranked = rerank_legal_candidates(
+        "Chính sách hỗ trợ mức đóng BHYT tại Hà Nội hiện nay quy định như thế nào?",
+        [national, other_prov, hanoi],
+    )
+    assert [item.chunk_id for item in ranked] == ["hn-1", "nat-1", "other-1"]
+    assert detect_jurisdiction("Mức hỗ trợ BHYT tỉnh Cà Mau") == "Cà Mau"
+
+
+def test_rerank_demotes_military_circular_for_general_civilian_query():
+    military = RetrievalResult(
+        chunk_id="bqp-1",
+        document_id="doc-bqp",
+        document_number="98/2025/TT-BQP",
+        document_type="Thông tư",
+        issuer="Bộ Quốc phòng",
+        jurisdiction="Trung ương",
+        title="Thông tư số 98/2025/TT-BQP hướng dẫn BHYT cho quân nhân",
+        content="Quy định chuyển cơ sở khám chữa bệnh BHYT đúng tuyến đối với quân nhân.",
+        issued_date="2025-08-01",
+        score=0.80,
+    )
+    law = RetrievalResult(
+        chunk_id="law-1",
+        document_id="doc-law",
+        document_number="Luật số 51/2024/QH15",
+        document_type="Luật",
+        issuer="Quốc hội",
+        jurisdiction="Trung ương",
+        title="Luật Bảo hiểm y tế sửa đổi 2024 số Luật số 51/2024/QH15",
+        content="Trường hợp người bệnh BHYT được chuyển cơ sở khám chữa bệnh hưởng đúng tuyến.",
+        issued_date="2024-11-27",
+        score=0.78,
+    )
+
+    ranked = rerank_legal_candidates(
+        "Trường hợp nào người bệnh BHYT được chuyển cơ sở khám chữa bệnh mà vẫn hưởng đúng tuyến?",
+        [military, law],
+    )
+    assert ranked[0].chunk_id == "law-1"
+
+
+def test_rerank_prioritizes_exact_requested_document_number():
+    exact_law = RetrievalResult(
+        chunk_id="law-51",
+        document_id="doc-51",
+        document_number="Luật số 51/2024/QH15",
+        document_type="Luật",
+        jurisdiction="Trung ương",
+        title="Luật Bảo hiểm y tế sửa đổi 2024 số Luật số 51/2024/QH15",
+        content="Luật này có hiệu lực thi hành từ ngày 01 tháng 7 năm 2025.",
+        issued_date="2024-11-27",
+        score=0.72,
+    )
+    unrelated_local = RetrievalResult(
+        chunk_id="nq-51",
+        document_id="doc-nq51",
+        document_number="51/2026/NQ-HĐND",
+        document_type="Nghị quyết",
+        issuer="HĐND tỉnh X",
+        jurisdiction="Địa phương",
+        province="Thái Nguyên",
+        title="Nghị quyết 51/2026/NQ-HĐND hỗ trợ bảo hiểm y tế",
+        content="Nghị quyết hỗ trợ bảo hiểm y tế có hiệu lực thi hành từ năm 2026.",
+        issued_date="2026-01-01",
+        score=0.82,
+    )
+    ranked = rerank_legal_candidates(
+        "Luật số 51/2024/QH15 sửa đổi Luật Bảo hiểm y tế có hiệu lực từ ngày nào?",
+        [unrelated_local, exact_law],
+    )
+    assert ranked[0].chunk_id == "law-51"
+
+
+def test_route_retrieval_channels_matches_province_in_title_when_field_empty():
+    hanoi = RetrievalResult(
+        chunk_id="hn",
+        document_id="doc-hn",
+        title="Nghị quyết HĐND thành phố Hà Nội hỗ trợ BHYT",
+        jurisdiction="Địa phương",
+        province="",
+        content="...",
+        score=0.6,
+    )
+    central = RetrievalResult(
+        chunk_id="tw",
+        document_id="doc-tw",
+        title="Nghị định hướng dẫn BHYT",
+        jurisdiction="Trung ương",
+        province="",
+        content="...",
+        score=0.9,
+    )
+    routed = route_retrieval_channels("Hỗ trợ BHYT tại Hà Nội", {"semantic": [central, hanoi]})
+    assert [item.chunk_id for item in routed["semantic"]] == ["hn", "tw"]

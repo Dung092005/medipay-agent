@@ -60,6 +60,17 @@ def normalize_identifier(value: str) -> str:
     return value.replace("Ð", "Đ").replace("ð", "đ").strip().upper()
 
 
+def matches_document_signatures(document_number: str, exact_signatures: set[str]) -> bool:
+    if not exact_signatures or not document_number:
+        return False
+    if normalize_identifier(document_number) in exact_signatures:
+        return True
+    return any(
+        normalize_identifier(extracted) in exact_signatures
+        for extracted in extract_document_numbers(document_number)
+    )
+
+
 def extract_document_numbers(query: str) -> list[str]:
     return sorted({normalize_identifier(match.group(0)) for match in _DOCUMENT_NUMBER.finditer(query)})
 
@@ -558,12 +569,68 @@ def rerank_legal_candidates(
             elif publication_year and publication_year < 2024:
                 currentness_penalty = -0.16
 
+        target_province = detect_jurisdiction(query)
+        exact_signatures = {normalize_identifier(number) for number in extract_document_numbers(query)}
+        is_exact_doc_match = matches_document_signatures(item.document_number, exact_signatures)
+        exact_signature_bonus = 0.55 if is_exact_doc_match else 0.0
+
+        doc_province = (item.province or "").strip()
+        issuer_str = " ".join(
+            (item.issuer or "", item.jurisdiction or "", doc_province, item.title or "")
+        ).casefold()
+        is_local = (
+            bool(doc_province)
+            or (item.jurisdiction or "").strip().casefold() == "địa phương"
+            or any(
+                kw in issuer_str
+                for kw in (
+                    "ubnd",
+                    "hđnd",
+                    "sở y tế",
+                    "ninh thuận",
+                    "quảng ngãi",
+                    "thái nguyên",
+                    "bình định",
+                )
+            )
+        )
+        matches_target_province = bool(target_province) and (
+            doc_province.casefold() == target_province.casefold()
+            or target_province.casefold() in issuer_str
+        )
         local_penalty = 0.0
-        issuer_str = " ".join((item.issuer or "", item.jurisdiction or "", item.title or "")).casefold()
-        is_local = any(kw in issuer_str for kw in ("ubnd", "hđnd", "ninh thuận", "quảng ngãi", "thái nguyên", "bình định"))
-        query_mentions_local = any(kw in query.casefold() for kw in ("ninh thuận", "quảng ngãi", "thái nguyên", "bình định"))
-        if is_local and not query_mentions_local:
-            local_penalty = -0.60
+        if matches_target_province:
+            local_penalty = 0.65
+        elif is_local and not is_exact_doc_match:
+            asks_generic_local = not target_province and "địa phương" in query.casefold()
+            if not asks_generic_local:
+                local_penalty = -0.60
+
+        sector_str = " ".join(
+            (item.document_number or "", item.issuer or "", item.title or "")
+        ).casefold()
+        is_military_police_doc = any(
+            kw in sector_str
+            for kw in (
+                "tt-bqp",
+                "tt-bca",
+                "bộ quốc phòng",
+                "bộ công an",
+                "quân đội nhân dân",
+                "công an nhân dân",
+                "người làm công tác cơ yếu",
+            )
+        )
+        query_lower = query.casefold()
+        query_asks_military_police = any(
+            kw in query_lower
+            for kw in ("quân đội", "quốc phòng", "quân nhân", "công an", "cơ yếu", "bqp", "bca")
+        )
+        sector_penalty = (
+            -0.35
+            if (is_military_police_doc and not query_asks_military_police and not is_exact_doc_match)
+            else 0.0
+        )
 
         rerank_score = (
             raw_score
@@ -576,7 +643,9 @@ def rerank_legal_candidates(
             + recency_bonus
             + authority_bonus
             + currentness_penalty
+            + exact_signature_bonus
             + local_penalty
+            + sector_penalty
         )
         item.score = rerank_score
         item.rank_details = {
@@ -592,6 +661,9 @@ def rerank_legal_candidates(
             "recency_bonus": recency_bonus,
             "authority_bonus": authority_bonus,
             "currentness_penalty": currentness_penalty,
+            "exact_signature_bonus": exact_signature_bonus,
+            "local_adjustment": local_penalty,
+            "sector_penalty": sector_penalty,
         }
         ranked.append(item)
     return sorted(ranked, key=lambda item: (-item.score, item.document_id, item.chunk_id))
@@ -687,7 +759,82 @@ _JURISDICTIONS = {
     "hai phong": "Hải Phòng",
     "cần thơ": "Cần Thơ",
     "can tho": "Cần Thơ",
+    "an giang": "An Giang",
+    "bà rịa - vũng tàu": "Bà Rịa - Vũng Tàu",
+    "vũng tàu": "Bà Rịa - Vũng Tàu",
+    "bắc giang": "Bắc Giang",
+    "bắc kạn": "Bắc Kạn",
+    "bạc liêu": "Bạc Liêu",
+    "bắc ninh": "Bắc Ninh",
+    "bến tre": "Bến Tre",
+    "bình định": "Bình Định",
+    "binh dinh": "Bình Định",
+    "bình dương": "Bình Dương",
+    "bình phước": "Bình Phước",
+    "bình thuận": "Bình Thuận",
+    "cà mau": "Cà Mau",
+    "ca mau": "Cà Mau",
+    "cao bằng": "Cao Bằng",
+    "đắk lắk": "Đắk Lắk",
+    "đắk nông": "Đắk Nông",
+    "điện biên": "Điện Biên",
+    "đồng nai": "Đồng Nai",
+    "đồng tháp": "Đồng Tháp",
+    "gia lai": "Gia Lai",
+    "hà giang": "Hà Giang",
+    "hà nam": "Hà Nam",
+    "hà tĩnh": "Hà Tĩnh",
+    "hải dương": "Hải Dương",
+    "hậu giang": "Hậu Giang",
+    "hòa bình": "Hòa Bình",
+    "hưng yên": "Hưng Yên",
+    "khánh hòa": "Khánh Hòa",
+    "kiên giang": "Kiên Giang",
+    "kon tum": "Kon Tum",
+    "lai châu": "Lai Châu",
+    "lâm đồng": "Lâm Đồng",
+    "lạng sơn": "Lạng Sơn",
+    "lào cai": "Lào Cai",
+    "long an": "Long An",
+    "nam định": "Nam Định",
+    "nghệ an": "Nghệ An",
+    "ninh bình": "Ninh Bình",
+    "ninh thuận": "Ninh Thuận",
+    "ninh thuan": "Ninh Thuận",
+    "phú thọ": "Phú Thọ",
+    "phú yên": "Phú Yên",
+    "quảng bình": "Quảng Bình",
+    "quảng nam": "Quảng Nam",
+    "quảng ngãi": "Quảng Ngãi",
+    "quang ngai": "Quảng Ngãi",
+    "quảng ninh": "Quảng Ninh",
+    "quảng trị": "Quảng Trị",
+    "sóc trăng": "Sóc Trăng",
+    "sơn la": "Sơn La",
+    "tây ninh": "Tây Ninh",
+    "thái bình": "Thái Bình",
+    "thái nguyên": "Thái Nguyên",
+    "thai nguyen": "Thái Nguyên",
+    "thanh hóa": "Thanh Hóa",
+    "thừa thiên huế": "Thừa Thiên Huế",
+    "huế": "Thừa Thiên Huế",
+    "tiền giang": "Tiền Giang",
+    "trà vinh": "Trà Vinh",
+    "tuyên quang": "Tuyên Quang",
+    "vĩnh long": "Vĩnh Long",
+    "vĩnh phúc": "Vĩnh Phúc",
+    "yên bái": "Yên Bái",
 }
+
+
+def item_matches_province(item: RetrievalResult, target_province: str) -> bool:
+    if not target_province:
+        return False
+    target = target_province.casefold()
+    if (item.province or "").strip().casefold() == target:
+        return True
+    combined = " ".join((item.province or "", item.issuer or "", item.title or "")).casefold()
+    return target in combined
 
 
 def detect_jurisdiction(query: str) -> str:
@@ -713,23 +860,23 @@ def route_retrieval_channels(
         if target_province:
             # Explicit jurisdiction: target province first, then Trung uong, then other localities
             def sort_key(item: RetrievalResult):
-                is_target = item.province == target_province
-                is_central = item.jurisdiction == "Trung ương"
+                is_target = item_matches_province(item, target_province)
+                is_central = (item.jurisdiction or "").strip() == "Trung ương"
                 return (0 if is_target else (1 if is_central else 2), -float(item.score))
 
             routed[name] = sorted(items, key=sort_key)
         elif asks_national:
             # National question: Trung uong first
             def sort_key_national(item: RetrievalResult):
-                is_central = item.jurisdiction == "Trung ương"
+                is_central = (item.jurisdiction or "").strip() == "Trung ương"
                 return (0 if is_central else 1, -float(item.score))
 
             routed[name] = sorted(items, key=sort_key_national)
         elif asks_local:
             # Unspecified local question: default local province (e.g. Ha Noi) first
             def sort_key_local(item: RetrievalResult):
-                is_hanoi = item.province == "Hà Nội"
-                is_central = item.jurisdiction == "Trung ương"
+                is_hanoi = item_matches_province(item, "Hà Nội")
+                is_central = (item.jurisdiction or "").strip() == "Trung ương"
                 return (0 if is_hanoi else (1 if is_central else 2), -float(item.score))
 
             routed[name] = sorted(items, key=sort_key_local)

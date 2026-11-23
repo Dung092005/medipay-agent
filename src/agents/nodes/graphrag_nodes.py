@@ -15,6 +15,7 @@ from src.services.retrieval import (
     decompose_query,
     extract_query_phrases,
     no_answer_response,
+    policy_response,
     requires_evidence_verification,
     retrieval_intent,
 )
@@ -73,6 +74,24 @@ async def extract_entities_node(state: AgentState) -> dict:
 async def retrieve_vectors_node(state: AgentState) -> dict:
     query = state.get("query", "")
     async with trace_span("node-retrieve-vectors", input={"query": query}) as span:
+        safe_response = policy_response(query)
+        if safe_response:
+            if span is not None:
+                span.update(
+                    output={
+                        "evidence_count": 0,
+                        "relation_count": 0,
+                        "direct_response": True,
+                        "top_documents": [],
+                    }
+                )
+            return {
+                "vector_results": [],
+                "graph_results": [],
+                "retrieved_evidence": [],
+                "response": safe_response,
+                "direct_citations": [],
+            }
         runtime = get_runtime()
         subqueries = decompose_query(query)
         # Adaptive retrieval preserves the complete user question and pairs it

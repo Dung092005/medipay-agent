@@ -28,6 +28,7 @@ from src.services.llm import get_llm
 from src.services.metrics import metrics
 from src.services.query_rewrite import rewrite_retrieval_query, should_rewrite_query
 from src.services.retrieval import (
+    detect_jurisdiction,
     exclude_unverified_legacy_subordinate_sources,
     expand_query_variants,
     extract_document_numbers,
@@ -37,6 +38,8 @@ from src.services.retrieval import (
     extract_query_terms,
     is_metadata_question,
     is_simple_status_metadata_question,
+    item_matches_province,
+    matches_document_signatures,
     normalize_identifier,
     policy_response,
     requires_clause_expansion,
@@ -44,6 +47,7 @@ from src.services.retrieval import (
     rerank_legal_candidates,
     retrieval_intent,
     rewrite_user_query,
+    route_retrieval_channels,
     scope_evidence_matches_query,
     weighted_rrf,
 )
@@ -60,7 +64,7 @@ class ChatProviderError(RuntimeError):
 # Bump whenever ranking/selection semantics change.  This is part of each
 # in-process cache namespace, so an answer produced before the domain/scope
 # policy cannot be replayed after a rolling deployment.
-_RETRIEVAL_POLICY_VERSION = "hybrid-v11-document-recall-rerank"
+_RETRIEVAL_POLICY_VERSION = "hybrid-v12-jurisdiction-sector-fast-policy"
 logger = logging.getLogger(__name__)
 _ProviderResult = TypeVar("_ProviderResult")
 
@@ -139,6 +143,9 @@ class GraphRagRuntime:
         an outage, while the two result lists are fused by rank rather than by
         incomparable provider scores.
         """
+        safe_response = policy_response(query)
+        if safe_response:
+            return RetrievalBundle(evidence=[], relations=[], direct_response=safe_response)
         settings = get_settings()
         if not settings.query_rewrite_enabled or not should_rewrite_query(query):
             return await self.retrieve_bundle(query)
@@ -1369,6 +1376,7 @@ class GraphRagRuntime:
                         type(exc).__name__,
                     )
 
+            channels = route_retrieval_channels(query, channels)
             fused_evidence = weighted_rrf(
                 channels,
                 limit=settings.max_llm_evidence,
@@ -1387,6 +1395,7 @@ class GraphRagRuntime:
             # final reranker sees it. RRF's small context cut can otherwise
             # evict a decisive clause that appears only in this channel.
             fused_by_chunk = {item.chunk_id: item for item in fused_evidence}
+            target_province = detect_jurisdiction(query)
             query_phrases = extract_query_phrases(query, limit=16)
             anchor_phrases = [
                 phrase for phrase in query_phrases if len(phrase.split()) >= 2
@@ -1408,11 +1417,27 @@ class GraphRagRuntime:
                     )
                 )
             ]
+            if exact_signatures:
+                exact_anchors = [
+                    item
+                    for item in [*operative_anchors, *fused_evidence]
+                    if matches_document_signatures(item.document_number, exact_signatures)
+                ]
+                if exact_anchors:
+                    operative_anchors = list({item.chunk_id: item for item in exact_anchors}.values())
+            elif target_province:
+                province_anchors = [
+                    item
+                    for item in [*operative_anchors, *fused_evidence]
+                    if item_matches_province(item, target_province)
+                ]
+                if province_anchors:
+                    operative_anchors = list({item.chunk_id: item for item in province_anchors}.values())
             # For current entitlement questions, prefer the newest primary
             # law already present in the bounded candidate set.  This keeps a
             # 2026 service-price passage from outranking the 2024 governing
             # statute merely because it repeats words such as “cấp cứu”.
-            if requires_evidence_verification(query):
+            if requires_evidence_verification(query) and not target_province and not exact_signatures:
                 primary_anchors = [
                     item
                     for item in operative_anchors
@@ -1482,6 +1507,9 @@ class GraphRagRuntime:
             }
             operative_anchors.sort(
                 key=lambda item: (
+                    int(matches_document_signatures(item.document_number, exact_signatures)),
+                    int(bool(target_province and item_matches_province(item, target_province))),
+                    int(float(item.rank_details.get("sector_penalty", 0.0)) >= 0.0),
                     max(
                         (
                             int(value)
@@ -1492,7 +1520,7 @@ class GraphRagRuntime:
                         ),
                         default=0,
                     )
-                    if requires_evidence_verification(query)
+                    if requires_evidence_verification(query) and not target_province and not exact_signatures
                     else 0,
                     int("100%" in item.content or "100%" in item.section_title),
                     int(
@@ -1534,7 +1562,8 @@ class GraphRagRuntime:
             decisive_anchors = [
                 item
                 for item in operative_anchors
-                if bool(re.search(r"\d+%|mức hưởng|thanh toán", item.content.casefold()))
+                if float(item.rank_details.get("sector_penalty", 0.0)) >= 0.0
+                and bool(re.search(r"\d+%|mức hưởng|thanh toán", item.content.casefold()))
                 and any(
                     len(phrase.split()) >= 2
                     and phrase.casefold() in item.section_title.casefold()
@@ -1562,7 +1591,7 @@ class GraphRagRuntime:
                     item for item in operative_anchors if item.chunk_id != decisive_anchors[0].chunk_id
                 ]
             forced_source = document_recall_operatives
-            if requires_evidence_verification(query):
+            if requires_evidence_verification(query) and not target_province and not exact_signatures:
                 current_primary_source = [
                     item
                     for item in document_recall_operatives
@@ -1668,7 +1697,7 @@ class GraphRagRuntime:
             # let an older amendment win solely because it repeats colloquial
             # wording more often. This is source/date-derived and applies
             # only to high-risk payment/entitlement questions.
-            if not extract_document_numbers(query) and requires_evidence_verification(query):
+            if not extract_document_numbers(query) and requires_evidence_verification(query) and not target_province:
                 law_operatives = [
                     item for item in [*document_recall_operatives, *fused_by_chunk.values()]
                     if (
@@ -1996,6 +2025,7 @@ def _apply_document_ranking_metadata(
         "legal_status_verified",
         "issuer",
         "jurisdiction",
+        "province",
         "source_url",
         "source_checked_at",
         "categories",
