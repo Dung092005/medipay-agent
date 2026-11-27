@@ -6,12 +6,19 @@ import Image from "next/image";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
 
-import { ChatCitation, sendChatMessageStream } from "../lib/api";
+import { ChatCitation, ChatStreamError, sendChatMessageStream } from "../lib/api";
 import { useAuth } from "../lib/auth-context";
 import { AuthRoute } from "../components/auth-route";
 
 type ChatMessage = { role: "user" | "assistant"; content: string; id: string; citations?: ChatCitation[] };
 type IconName = "arrow" | "book" | "chat" | "check" | "chevron" | "close" | "document" | "help" | "history" | "logout" | "menu" | "new" | "review" | "search" | "shield" | "spark" | "user";
+
+const chatErrorMessages = new Map([
+  ["unauthorized", "Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại."],
+  ["provider_unavailable", "Máy chủ AI đang tạm gián đoạn. Vui lòng thử lại."],
+  ["dependency_unavailable", "Dịch vụ tra cứu đang tạm gián đoạn. Vui lòng thử lại."],
+  ["stream_unavailable", "Máy chủ chưa xử lý được câu hỏi. Vui lòng thử lại."],
+]);
 
 const topicCards = [
   {
@@ -73,7 +80,7 @@ function formatInlineMarkdown(value: string) {
 }
 
 export default function HomePage() {
-  const { user, signOut } = useAuth();
+  const { user, signOut, serverStatus, warmupMessage, warmupServer } = useAuth();
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
@@ -213,7 +220,9 @@ export default function HomePage() {
       );
       setMessages((current) => [...current, { id: `assistant-${Date.now()}`, role: "assistant", content: result.response, citations: result.citations }]);
     } catch (requestError) {
-      if (!(requestError instanceof DOMException && requestError.name === "AbortError")) {
+      if (requestError instanceof ChatStreamError) {
+        setError(chatErrorMessages.get(requestError.code) ?? requestError.message);
+      } else if (!(requestError instanceof DOMException && requestError.name === "AbortError")) {
         setError(requestError instanceof Error ? requestError.message : "Không thể gửi câu hỏi");
       }
     } finally {
@@ -260,7 +269,7 @@ export default function HomePage() {
         </div>
       </aside>
 
-      <section className="bhyt-workspace" id="main-chat">
+      <section className={`bhyt-workspace${serverStatus === "error" ? " has-server-error" : ""}`} id="main-chat">
         <header className="bhyt-topbar">
           <div className="bhyt-topbar-leading">
             <button className="bhyt-mobile-menu" type="button" aria-label="Mở menu" aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen(true)}><Icon name="menu" /></button>
@@ -270,11 +279,18 @@ export default function HomePage() {
             </div>
           </div>
           <div className="bhyt-topbar-actions">
-            <span className="bhyt-live-status"><span />Dữ liệu đang hiệu lực</span>
+            {serverStatus === "ready" ? <span className="bhyt-live-status"><span />Máy chủ sẵn sàng</span> : null}
             <button className="bhyt-source-button" type="button" disabled={!activeEvidence.length} aria-label="Mở nguồn trích dẫn" aria-expanded={evidenceOpen} onClick={() => setEvidenceOpen(true)}><Icon name="document" /><span>{activeEvidence.length ? `${activeEvidence.length} nguồn` : "Nguồn"}</span></button>
             <button className="bhyt-new-chat" type="button" onClick={createNewChat} disabled={loading}><Icon name="new" /><span>Đoạn chat mới</span></button>
           </div>
         </header>
+
+        {serverStatus === "error" ? (
+          <div className="bhyt-error bhyt-server-notice" role="status">
+            <span>{warmupMessage}</span>
+            <button className="bhyt-source-button" type="button" onClick={warmupServer}>Kiểm tra lại</button>
+          </div>
+        ) : null}
 
         <div className="bhyt-chat-viewport" ref={streamRef} aria-live="polite">
           {!messages.length && !loading ? (

@@ -220,10 +220,20 @@ async def test_analyze_empty_message(client):
 
 
 @pytest.mark.asyncio
-async def test_agent_status(client):
-    response = await client.get("/api/v1/status")
-    assert response.status_code == 200
-    assert response.json()["status"] == "ready"
+@pytest.mark.parametrize(("qdrant_ready", "expected_code", "expected_status"), [
+    (True, 200, "ready"),
+    (False, 503, "degraded"),
+])
+async def test_agent_status_tracks_readiness(client, qdrant_ready, expected_code, expected_status):
+    checks = {"database": True, "qdrant": qdrant_ready, "neo4j": True, "llm": True, "embedding": True}
+    with patch("src.services.chat.GraphRagRuntime.readiness", new_callable=AsyncMock) as readiness:
+        readiness.return_value = checks
+        summary = await client.get("/api/v1/status")
+        details = await client.get("/ready")
+
+    assert summary.status_code == details.status_code == expected_code
+    assert summary.json()["status"] == details.json()["status"] == expected_status
+    assert details.json()["qdrant"] is qdrant_ready
 
 
 @pytest.mark.asyncio

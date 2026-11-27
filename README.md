@@ -18,6 +18,9 @@ npm run dev
 
 Mở `/docs` trên URL backend để xem Swagger. Client gửi Firebase ID token trong
 header `Authorization: Bearer <token>`.
+Nếu dùng đăng nhập Google trực tiếp, gửi Google ID token được cấp cho client ID
+đã cấu hình. Đặt `GOOGLE_CLIENT_ID` ở backend và `NEXT_PUBLIC_GOOGLE_CLIENT_ID`
+ở web cùng giá trị khi dùng OAuth client riêng.
 
 ```http
 POST /api/v1/chat
@@ -31,6 +34,10 @@ API trả JSON với `response` và `citations`. Với `POST /api/v1/chat/stream
 gửi cùng payload và đọc luồng `text/event-stream` từ phản hồi POST. Luồng thành
 công kết thúc bằng `final` rồi `done`. Nếu lỗi xảy ra sau khi mở luồng, API
 gửi sự kiện `error`.
+
+Gọi `GET /ready` để kiểm tra backend có thể phục vụ. Khi một phụ thuộc bắt buộc
+gián đoạn, API trả `503` và `status: degraded`. `GET /api/v1/status` trả cùng
+trạng thái với payload ngắn gọn.
 
 Lỗi HTTP trả `code`, `message` và `request_id`. Khi nhận `429`, đọc
 `Retry-After` để biết số giây cần chờ. Dùng `X-Request-ID` để tra log. Nếu

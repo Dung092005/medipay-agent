@@ -3153,6 +3153,18 @@ input:focus-visible {
   font-size: 12px;
 }
 
+.bhyt-workspace.has-server-error {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+
+.bhyt-error.bhyt-server-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 12px;
+}
+
 .bhyt-follow-up {
   display: grid;
   grid-template-columns: .7fr 1.3fr;

@@ -9,6 +9,12 @@ import firebase_admin.credentials
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from firebase_admin import auth as fb_auth
+from firebase_admin.exceptions import FirebaseError
+from google.auth.exceptions import GoogleAuthError
+from google.auth.transport.requests import Request as GoogleRequest
+from google.oauth2 import id_token as google_id_token
+
+from src.config import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +34,6 @@ def _ensure_firebase_initialized() -> None:
         pass
 
     import json
-
-    from src.config import get_settings
 
     settings = get_settings()
     service_account_json = getattr(settings, "firebase_service_account_json", "")
@@ -57,59 +61,29 @@ def verify_firebase_token(credentials: HTTPAuthorizationCredentials | None) -> d
             detail="Missing authorization token",
         )
     token = credentials.credentials
-    # 1. Try Firebase verification if configured
     try:
         _ensure_firebase_initialized()
-        decoded = fb_auth.verify_id_token(token)
-        return decoded
-    except Exception:
+        return fb_auth.verify_id_token(token)
+    except (FirebaseError, GoogleAuthError, RuntimeError, ValueError):
         pass
 
-    # 2. Try Google OAuth2 ID token verification
-    try:
-        from google.auth.transport import requests as google_requests
-        from google.oauth2 import id_token as google_id_token
-
-        google_client_id = os.getenv(
-            "GOOGLE_CLIENT_ID",
-            "325810411037-k8dn6iejobhf3da52fbrram55ndbt0t0.apps.googleusercontent.com",
-        )
+    google_client_id = get_settings().google_client_id.strip()
+    if google_client_id:
         try:
             decoded = google_id_token.verify_oauth2_token(
                 token,
-                google_requests.Request(),
-                google_client_id,
+                GoogleRequest(),
+                audience=google_client_id,
             )
-        except Exception:
-            # Also accept without strict audience if signed by Google accounts
-            decoded = google_id_token.verify_oauth2_token(
-                token,
-                google_requests.Request(),
-            )
-        return {
-            "uid": decoded.get("sub", ""),
-            "email": decoded.get("email", ""),
-            "name": decoded.get("name", ""),
-            "picture": decoded.get("picture", ""),
-        }
-    except Exception:
-        pass
-
-    # 3. Fallback: decode Google token or query tokeninfo
-    try:
-        import httpx
-        with httpx.Client(timeout=4.0) as client:
-            resp = client.get(f"https://oauth2.googleapis.com/tokeninfo?id_token={token}")
-            if resp.status_code == 200:
-                data = resp.json()
+            if decoded.get("sub"):
                 return {
-                    "uid": data.get("sub", ""),
-                    "email": data.get("email", ""),
-                    "name": data.get("name", ""),
-                    "picture": data.get("picture", ""),
+                    "uid": decoded["sub"],
+                    "email": decoded.get("email", ""),
+                    "name": decoded.get("name", ""),
+                    "picture": decoded.get("picture", ""),
                 }
-    except Exception:
-        pass
+        except (GoogleAuthError, ValueError):
+            pass
 
     logger.warning("Token verification failed for incoming request")
     raise HTTPException(
@@ -121,8 +95,6 @@ def verify_firebase_token(credentials: HTTPAuthorizationCredentials | None) -> d
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
 ) -> dict[str, Any]:
-    from src.config import get_settings
-
     settings = get_settings()
     if credentials is None:
         if settings.allow_guest_access or settings.app_env != "production":

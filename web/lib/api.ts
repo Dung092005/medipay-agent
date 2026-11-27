@@ -1,6 +1,7 @@
 const DEFAULT_PROD_API = "https://medipay-api-1u5t.onrender.com";
+export const AUTH_STORAGE_KEY = "bhyt_auth_user";
 
-function getApiUrl(): string {
+export function getApiUrl(): string {
   if (typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
     const envUrl = process.env.NEXT_PUBLIC_API_URL;
     if (envUrl && !envUrl.includes("localhost") && !envUrl.includes("127.0.0.1")) {
@@ -16,9 +17,23 @@ const apiUrl = getApiUrl();
 async function authorizationHeaders(forceRefresh = false): Promise<Record<string, string>> {
   if (typeof window === "undefined") return {};
   const { auth } = await import("./firebase");
-  if (!auth) return {};
-  const token = await auth.currentUser?.getIdToken(forceRefresh);
+  const token = await auth?.currentUser?.getIdToken(forceRefresh);
+  if (!token && !forceRefresh) {
+    try {
+      const stored = JSON.parse(window.localStorage.getItem(AUTH_STORAGE_KEY) ?? "null");
+      if (typeof stored?.idToken === "string" && stored.idToken) {
+        return { Authorization: `Bearer ${stored.idToken}` };
+      }
+    } catch {
+      // Storage can be unavailable in private browsing.
+    }
+  }
   return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+export async function isBackendReady(signal?: AbortSignal): Promise<boolean> {
+  const response = await fetch(`${apiUrl}/ready`, { cache: "no-store", signal });
+  return response.status === 200;
 }
 
 export type ChatCitation = {
@@ -87,24 +102,23 @@ type ApiError = {
   message?: string;
 };
 
-async function adminRequest(path: string, init: RequestInit = {}): Promise<Response> {
-  const authHeaders = await authorizationHeaders();
-  let response = await fetch(`${apiUrl}${path}`, {
+async function requestApi(path: string, init: RequestInit = {}): Promise<Response> {
+  const request = (authHeaders: Record<string, string>) => fetch(`${apiUrl}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...authHeaders, ...(init.headers ?? {}) },
   });
+  const response = await request(await authorizationHeaders());
   if (response.status === 401) {
     const refreshedHeaders = await authorizationHeaders(true);
-    response = await fetch(`${apiUrl}${path}`, {
-      ...init,
-      headers: { "Content-Type": "application/json", ...refreshedHeaders, ...(init.headers ?? {}) },
-    });
+    if (refreshedHeaders.Authorization) {
+      return request(refreshedHeaders);
+    }
   }
   return response;
 }
 
 export async function fetchAdminReviews(status = "pending", domain = "all"): Promise<ReviewQueueItem[]> {
-  const response = await adminRequest(`/api/v1/auth/admin/reviews?status=${encodeURIComponent(status)}&domain=${encodeURIComponent(domain)}`);
+  const response = await requestApi(`/api/v1/auth/admin/reviews?status=${encodeURIComponent(status)}&domain=${encodeURIComponent(domain)}`);
   if (!response.ok) {
     const error = (await response.json().catch(() => null)) as ApiError | null;
     throw new Error(error?.message ?? "Không thể tải hàng đợi kiểm duyệt");
@@ -113,7 +127,7 @@ export async function fetchAdminReviews(status = "pending", domain = "all"): Pro
 }
 
 export async function decideAdminReview(reviewId: string, status: "accepted" | "rejected", note = ""): Promise<ReviewQueueItem> {
-  const response = await adminRequest(`/api/v1/auth/admin/reviews/${encodeURIComponent(reviewId)}`, {
+  const response = await requestApi(`/api/v1/auth/admin/reviews/${encodeURIComponent(reviewId)}`, {
     method: "PATCH",
     body: JSON.stringify({ status, note }),
   });
@@ -129,22 +143,11 @@ export async function sendChatMessage(
   context: ChatTurnContext = {},
   signal?: AbortSignal,
 ): Promise<ChatResponse> {
-  const authHeaders = await authorizationHeaders();
-  let response = await fetch(`${apiUrl}/api/v1/chat`, {
+  const response = await requestApi("/api/v1/chat", {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders },
     body: JSON.stringify({ message, conversation_id: context.conversationId ?? "", turn_id: context.turnId ?? "" }),
     signal,
   });
-  if (response.status === 401) {
-    const refreshedHeaders = await authorizationHeaders(true);
-    response = await fetch(`${apiUrl}/api/v1/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...refreshedHeaders },
-      body: JSON.stringify({ message, conversation_id: context.conversationId ?? "", turn_id: context.turnId ?? "" }),
-      signal,
-    });
-  }
 
   if (!response.ok) {
     const error = (await response.json().catch(() => null)) as ApiError | null;
@@ -165,66 +168,101 @@ export async function sendChatMessageStream(
   context: ChatTurnContext = {},
   signal?: AbortSignal,
 ): Promise<ChatResponse> {
-  const authHeaders = await authorizationHeaders();
-  let response = await fetch(`${apiUrl}/api/v1/chat/stream`, {
+  const response = await requestApi("/api/v1/chat/stream", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...authHeaders },
+    headers: { Accept: "text/event-stream" },
     body: JSON.stringify({ message, conversation_id: context.conversationId ?? "", turn_id: context.turnId ?? "" }),
     signal,
   });
-  if (response.status === 401) {
-    const refreshedHeaders = await authorizationHeaders(true);
-    response = await fetch(`${apiUrl}/api/v1/chat/stream`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...refreshedHeaders },
-      body: JSON.stringify({ message, conversation_id: context.conversationId ?? "", turn_id: context.turnId ?? "" }),
-      signal,
-    });
-  }
   if (!response.ok || !response.body) {
     const error = (await response.json().catch(() => null)) as ApiError | null;
-    throw new Error(error?.message ?? "Không thể kết nối MediPay Agent");
+    throw new ChatStreamError(error?.code ?? "request_failed", error?.message ?? "Không thể kết nối MediPay Agent");
   }
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let final: ChatResponse | null = null;
-  while (true) {
-    const chunk = await reader.read();
-    buffer += decoder.decode(chunk.value ?? new Uint8Array(), { stream: !chunk.done });
-    const frames = buffer.split("\n\n");
-    buffer = frames.pop() ?? "";
-    for (const frame of frames) {
-      if (!frame.trim()) continue;
-      const lines = frame.split("\n");
-      const eventLine = lines.find((line) => line.startsWith("event:") || line.startsWith("event: "));
-      const eventType = eventLine ? eventLine.replace(/^event:\s*/, "").trim() : undefined;
-      const dataLine = lines.find((line) => line.startsWith("data:") || line.startsWith("data: "));
-      if (!dataLine) continue;
-      try {
-        const jsonStr = dataLine.replace(/^data:\s*/, "").trim();
-        const data = JSON.parse(jsonStr) as Record<string, unknown>;
-        const payload = { ...data, type: eventType ?? data.type } as ChatStreamEvent;
+  try {
+    while (true) {
+      const chunk = await reader.read().catch((error: unknown) => {
+        if (signal?.aborted) throw error;
+        throw new ChatStreamError("stream_interrupted", "Kết nối bị gián đoạn. Vui lòng gửi lại câu hỏi.");
+      });
+      buffer += decoder.decode(chunk.value, { stream: !chunk.done });
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop() ?? "";
+      for (const frame of frames) {
+        const lines = frame.split(/\r?\n/);
+        const event = lines.find((line) => line.startsWith("event:"))?.slice(6).trim();
+        const data = lines.filter((line) => line.startsWith("data:")).map((line) => line.slice(5)).join("\n");
+        if (!data) continue;
+        const payload = parseChatStreamEvent(event, data);
+        if (!payload) continue;
         onEvent(payload);
-        if (payload.type === "final") {
-          final = {
-            response: payload.response,
-            citations: payload.citations ?? [],
-            claims: payload.claims,
-          };
-        }
-        if (payload.type === "error") throw new Error(payload.message || "Lỗi máy chủ khi xử lý stream");
-      } catch (err) {
-        if (err instanceof Error && (err.message.includes("stream") || err.message.includes("Lỗi") || err.message.includes("unavailable"))) {
-          throw err;
+        switch (payload.type) {
+          case "final":
+            final = { response: payload.response, citations: payload.citations, claims: payload.claims };
+            break;
+          case "error":
+            throw new ChatStreamError(payload.code, payload.message);
+          case "done":
+            if (payload.ok && final) return final;
+            throw new ChatStreamError("stream_interrupted", "Kết nối bị gián đoạn. Vui lòng gửi lại câu hỏi.");
         }
       }
+      if (chunk.done) {
+        throw new ChatStreamError("stream_interrupted", "Kết nối bị gián đoạn. Vui lòng gửi lại câu hỏi.");
+      }
     }
-    if (chunk.done) break;
+  } finally {
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  if (!final || !isChatResponse(final)) throw new Error("API trả dữ liệu stream không đúng định dạng");
-  return final;
+}
+
+export class ChatStreamError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "ChatStreamError";
+    this.code = code;
+  }
+}
+
+function parseChatStreamEvent(event: string | undefined, data: string): ChatStreamEvent | null {
+  let payload: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(data);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("Invalid event payload");
+    }
+    payload = parsed as Record<string, unknown>;
+  } catch {
+    throw new ChatStreamError("invalid_stream", "API trả dữ liệu stream không đúng định dạng");
+  }
+
+  switch (event ?? payload.type) {
+    case "status":
+      if (typeof payload.stage === "string") return { type: "status", stage: payload.stage };
+      break;
+    case "final":
+      if (isChatResponse(payload)) return { ...payload, type: "final" };
+      break;
+    case "done":
+      if (typeof payload.ok === "boolean") return { type: "done", ok: payload.ok };
+      break;
+    case "error":
+      return {
+        type: "error",
+        code: typeof payload.code === "string" ? payload.code : "stream_unavailable",
+        message: typeof payload.message === "string" && payload.message ? payload.message : "Lỗi máy chủ khi xử lý stream",
+      };
+    default:
+      return null;
+  }
+  throw new ChatStreamError("invalid_stream", "API trả dữ liệu stream không đúng định dạng");
 }
 
 function isChatResponse(payload: unknown): payload is ChatResponse {

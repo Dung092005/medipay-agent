@@ -5,7 +5,7 @@ import { useAuth } from "../lib/auth-context";
 export function ServerWarmupOverlay() {
   const { serverStatus, warmupStep, warmupMessage } = useAuth();
 
-  if (serverStatus === "ready") {
+  if (serverStatus === "ready" || serverStatus === "error") {
     return null;
   }
 

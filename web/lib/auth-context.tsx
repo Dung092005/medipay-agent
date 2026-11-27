@@ -6,6 +6,7 @@ import {
   signInWithPopup,
   signOut as firebaseSignOut,
 } from "firebase/auth";
+import { AUTH_STORAGE_KEY, getApiUrl, isBackendReady } from "./api";
 import { auth, authBypassEnabled, firebaseConfigured, googleProvider } from "./firebase";
 
 export type UserRole = "admin" | "user";
@@ -36,12 +37,11 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_URL = getApiUrl();
 const GOOGLE_CLIENT_ID =
   process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
   "419992923844-mfdcpr3l6bm4rs7bmd57m8lq7jr8lvgs.apps.googleusercontent.com";
-
-const LOCAL_STORAGE_KEY = "bhyt_auth_user";
+const SERVER_UNAVAILABLE_MESSAGE = "Dịch vụ tra cứu đang tạm gián đoạn. Vui lòng thử lại.";
 
 const LOCAL_GUEST: AuthUser = {
   uid: "dev-anonymous",
@@ -64,7 +64,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     // Check localStorage cache first
     try {
-      const cached = localStorage.getItem(LOCAL_STORAGE_KEY);
+      const cached = localStorage.getItem(AUTH_STORAGE_KEY);
       if (cached) {
         const parsed = JSON.parse(cached) as AuthUser;
         if (parsed?.uid && parsed?.email) {
@@ -97,13 +97,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           };
           setUser(authUser);
           try {
-            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(authUser));
+            localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
           } catch {
             // ignore
           }
         } else {
           // If no cached user, clear
-          if (!localStorage.getItem(LOCAL_STORAGE_KEY)) {
+          if (!localStorage.getItem(AUTH_STORAGE_KEY)) {
             setUser(null);
           }
         }
@@ -124,47 +124,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setWarmupStep(1);
     setWarmupMessage("Đang đánh thức máy chủ đám mây (Render Instance)...");
 
-    const maxAttempts = 40; // up to 80s for cold start
-    let attempt = 0;
-
-    const poll = async () => {
-      while (attempt < maxAttempts) {
-        attempt++;
-        try {
-          if (attempt > 3) {
-            setWarmupStep(2);
-            setWarmupMessage("Đang làm ấm bộ nhớ Vector & Kết nối dữ liệu BHYT...");
-          }
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 4000);
-
-          const res = await fetch(`${API_URL}/health`, {
-            signal: controller.signal,
-            cache: "no-store",
-          }).catch(() => null);
-
-          clearTimeout(timeoutId);
-
-          if (res && (res.ok || res.status === 200)) {
-            // Optionally pre-warm ready probe in background
-            fetch(`${API_URL}/ready`, { cache: "no-store" }).catch(() => {});
-            setWarmupStep(3);
-            setWarmupMessage("Máy chủ và cơ sở tri thức đã sẵn sàng!");
-            setServerStatus("ready");
-            warmupActiveRef.current = false;
-            return;
-          }
-        } catch {
-          // continue polling
+    const start = Date.now();
+    const deadline = start + 80_000;
+    try {
+      while (Date.now() < deadline) {
+        const elapsed = Date.now() - start;
+        if (elapsed >= 6_000) {
+          setWarmupStep(2);
+          setWarmupMessage("Đang chờ máy chủ kết nối dữ liệu BHYT...");
         }
-        await new Promise((r) => setTimeout(r, 2000));
+        if (await probeBackend(Math.min(4_000, Math.max(1, deadline - Date.now())))) {
+          setWarmupStep(3);
+          setWarmupMessage("Máy chủ và cơ sở tri thức đã sẵn sàng!");
+          setServerStatus("ready");
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, Math.min(2_000, Math.max(0, deadline - Date.now()))));
       }
-      // If reached max attempts, mark ready anyway so user is not permanently blocked
-      setServerStatus("ready");
+      setWarmupMessage(SERVER_UNAVAILABLE_MESSAGE);
+      setServerStatus("error");
+    } finally {
       warmupActiveRef.current = false;
-    };
-
-    poll();
+    }
   }, []);
 
   // Automatically trigger warmup on initial mount
@@ -172,12 +153,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     warmupServer();
   }, [warmupServer]);
 
+  useEffect(() => {
+    if (serverStatus !== "ready" && serverStatus !== "error") return;
+    let active = true;
+    const timer = window.setInterval(async () => {
+      if (document.visibilityState !== "visible" || warmupActiveRef.current) return;
+      const ready = await probeBackend(4_000);
+      if (!active || warmupActiveRef.current) return;
+      if (!ready) setWarmupMessage(SERVER_UNAVAILABLE_MESSAGE);
+      setServerStatus(ready ? "ready" : "error");
+    }, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [serverStatus]);
+
   // 3. Google Sign In Handler (Supports GIS popup and Firebase popup)
   const signInWithGoogle = useCallback(async () => {
     if (authBypassEnabled) {
       setUser(LOCAL_GUEST);
       try {
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(LOCAL_GUEST));
+        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(LOCAL_GUEST));
       } catch {}
       return;
     }
@@ -198,7 +195,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           idToken,
         };
         setUser(authUser);
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(authUser));
+        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
         return;
       } catch (err: any) {
         console.warn("Firebase popup failed or not set up, falling back to Google OAuth popup:", err);
@@ -255,6 +252,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const params = new URLSearchParams(hash.replace(/^#/, ""));
         const idToken = params.get("id_token") || "";
         const accessToken = params.get("access_token") || "";
+        if (!idToken) {
+          reject(new Error("Google did not return an ID token"));
+          return;
+        }
 
         // Fetch Google User Profile using accessToken or decode idToken
         let profile: any = {};
@@ -286,12 +287,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           displayName: profile.name || profile.given_name || "Người dùng Google",
           photoURL: profile.picture || null,
           role: "user",
-          idToken: idToken || accessToken,
+          idToken,
         };
 
         setUser(authUser);
         try {
-          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(authUser));
+          localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
         } catch {}
 
         // Also notify backend in background
@@ -322,7 +323,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     try {
-      localStorage.removeItem(LOCAL_STORAGE_KEY);
+      localStorage.removeItem(AUTH_STORAGE_KEY);
     } catch {}
 
     if (firebaseConfigured && auth) {
@@ -359,6 +360,18 @@ export function useAuth() {
   const context = useContext(AuthContext);
   if (!context) throw new Error("useAuth must be used inside AuthProvider");
   return context;
+}
+
+async function probeBackend(timeoutMs: number): Promise<boolean> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await isBackendReady(controller.signal);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 async function fetchUserRole(uid: string, idToken: string): Promise<UserRole> {

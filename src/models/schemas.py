@@ -132,7 +132,7 @@ class ReviewDecisionRequest(ApiModel):
 
 
 class AgentStatusResponse(ApiModel):
-    status: str = Field(..., description="Trạng thái agent.")
+    status: Literal["ready", "degraded"] = Field(..., description="Trạng thái agent.")
     agent: str = Field(..., description="Tên và phiên bản agent.")
 
 

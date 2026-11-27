@@ -4,7 +4,7 @@ import json
 import logging
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 
 from src.agents.graph import get_agent
@@ -22,7 +22,7 @@ from src.models.schemas import (
     ChatResponse,
     ErrorResponse,
 )
-from src.services.chat import ChatProviderError, GraphRagUnavailableError
+from src.services.chat import ChatProviderError, GraphRagUnavailableError, get_runtime
 from src.services.conversation_context import build_conversation_anchors, resolve_conversational_query
 from src.services.conversations import ConversationStoreError, get_conversation_store
 
@@ -390,8 +390,16 @@ async def analyze(
 @router.get(
     "/status",
     response_model=AgentStatusResponse,
+    responses={503: {"model": AgentStatusResponse, "description": "The agent is degraded."}},
     summary="Get agent status",
-    description="Check whether the LangGraph GraphRAG agent is available.",
+    description="Check GraphRAG availability. Use /ready for individual dependency checks.",
 )
-async def agent_status() -> AgentStatusResponse:
-    return AgentStatusResponse(status="ready", agent="LangGraph GraphRAG Agent v1.0")
+async def agent_status(response: Response) -> AgentStatusResponse:
+    checks = await get_runtime().readiness()
+    ready = all(checks.values())
+    if not ready:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return AgentStatusResponse(
+        status="ready" if ready else "degraded",
+        agent="LangGraph GraphRAG Agent v1.0",
+    )

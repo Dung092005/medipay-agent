@@ -6,7 +6,7 @@ import { useAuth } from "../../lib/auth-context";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { user, loading, serverStatus, signInWithGoogle } = useAuth();
+  const { user, loading, serverStatus, warmupMessage, signInWithGoogle, warmupServer } = useAuth();
   const [signingIn, setSigningIn] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -96,12 +96,17 @@ export default function LoginPage() {
           )}
         </button>
 
-        <div className="login-server-badge">
-          <span className={`status-indicator ${serverStatus === "ready" ? "ready" : "warming"}`} />
-          {serverStatus === "ready" ? (
-            <span>Máy chủ AI đã sẵn sàng</span>
+        <div className="login-server-badge" role="status">
+          {serverStatus === "error" ? (
+            <>
+              <span>{warmupMessage}</span>
+              <button className="bhyt-source-button" type="button" onClick={warmupServer}>Kiểm tra lại</button>
+            </>
           ) : (
-            <span>Đang làm ấm máy chủ đám mây...</span>
+            <>
+              <span className={`status-indicator ${serverStatus === "ready" ? "ready" : "warming"}`} />
+              <span>{serverStatus === "ready" ? "Máy chủ AI đã sẵn sàng" : "Đang làm ấm máy chủ đám mây..."}</span>
+            </>
           )}
         </div>
 
