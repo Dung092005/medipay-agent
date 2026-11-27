@@ -66,6 +66,7 @@ async def test_chat_stream_emits_only_verified_final_event(client):
         response = await client.post("/api/v1/chat/stream", json={"message": "Câu hỏi"})
 
     assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
     assert "event: status" in response.text
     assert '"response": "Đã kiểm chứng"' in response.text
     assert "event: done" in response.text
@@ -87,6 +88,8 @@ async def test_chat_requires_authentication(client, monkeypatch):
         get_settings.cache_clear()
 
     assert response.status_code == 401
+    assert response.json()["code"] == "unauthorized"
+    assert response.headers["x-request-id"] == response.json()["request_id"]
 
 
 @pytest.mark.asyncio
@@ -135,12 +138,51 @@ async def test_chat_message_too_long(client):
 async def test_chat_rejects_oversized_http_body_before_parsing(client):
     response = await client.post(
         "/api/v1/chat",
-        headers={"content-length": "200000"},
+        headers={"content-length": "200000", "origin": "http://localhost:3000"},
         content=b"{}",
     )
     assert response.status_code == 413
     assert response.json()["code"] == "request_too_large"
     assert response.headers["x-request-id"] == response.json()["request_id"]
+    assert response.headers["access-control-allow-origin"] == "http://localhost:3000"
+    assert "x-request-id" in response.headers["access-control-expose-headers"].lower()
+
+
+@pytest.mark.asyncio
+async def test_chat_rate_limit_exposes_retry_information_to_browser(client, monkeypatch):
+    from src import main
+
+    rate_limiter = AsyncMock()
+    rate_limiter.allow.return_value = False
+    monkeypatch.setattr(main, "_rate_limiter", rate_limiter)
+    response = await client.post(
+        "/api/v1/chat",
+        headers={"origin": "http://localhost:3000"},
+        json={"message": "Xin chào"},
+    )
+
+    assert response.status_code == 429
+    assert response.json()["code"] == "rate_limited"
+    assert int(response.headers["retry-after"]) > 0
+    assert response.headers["x-request-id"] == response.json()["request_id"]
+    assert response.headers["access-control-allow-origin"] == "http://localhost:3000"
+    exposed_headers = response.headers["access-control-expose-headers"].lower()
+    assert {"x-request-id", "retry-after"} <= set(exposed_headers.split(", "))
+
+
+@pytest.mark.asyncio
+async def test_browser_preflight_allows_review_updates(client):
+    response = await client.options(
+        "/api/v1/auth/admin/reviews/review-1",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "PATCH",
+            "Access-Control-Request-Headers": "Authorization, Content-Type",
+        },
+    )
+
+    assert response.status_code == 200
+    assert "PATCH" in response.headers["access-control-allow-methods"]
 
 
 @pytest.mark.asyncio
@@ -206,3 +248,11 @@ async def test_swagger_and_openapi(client):
     assert {"/health", "/ready", "/api/v1/status", "/api/v1/chat", "/api/v1/chat/stream", "/api/v1/analyze"} <= paths.keys()
     assert paths["/api/v1/chat"]["post"]["requestBody"]
     assert paths["/api/v1/chat"]["post"]["responses"]["200"]
+    stream_responses = paths["/api/v1/chat/stream"]["post"]["responses"]
+    assert stream_responses["200"]["content"] == {"text/event-stream": {"schema": {"type": "string"}}}
+    for endpoint in ("/api/v1/chat", "/api/v1/chat/stream", "/api/v1/analyze"):
+        responses = paths[endpoint]["post"]["responses"]
+        for status in ("401", "413", "422", "429", "500"):
+            schema = responses[status]["content"]["application/json"]["schema"]
+            assert schema["$ref"] == "#/components/schemas/ErrorResponse"
+        assert "Retry-After" in responses["429"]["headers"]

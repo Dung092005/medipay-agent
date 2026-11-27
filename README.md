@@ -14,6 +14,28 @@ cd web
 npm run dev
 ```
 
+## Tích hợp API chat
+
+Mở `/docs` trên URL backend để xem Swagger. Client gửi Firebase ID token trong
+header `Authorization: Bearer <token>`.
+
+```http
+POST /api/v1/chat
+Content-Type: application/json
+Authorization: Bearer <token>
+
+{"message":"Tôi có thể tra cứu quyền lợi BHYT ở đâu?"}
+```
+
+API trả JSON với `response` và `citations`. Với `POST /api/v1/chat/stream`,
+gửi cùng payload và đọc luồng `text/event-stream` từ phản hồi POST. Luồng thành
+công kết thúc bằng `final` rồi `done`. Nếu lỗi xảy ra sau khi mở luồng, API
+gửi sự kiện `error`.
+
+Lỗi HTTP trả `code`, `message` và `request_id`. Khi nhận `429`, đọc
+`Retry-After` để biết số giây cần chờ. Dùng `X-Request-ID` để tra log. Nếu
+client web chạy ở domain khác, thêm origin của nó vào `CORS_ORIGINS` trên backend.
+
 ## Cấu trúc chính
 
 ```text

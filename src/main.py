@@ -84,13 +84,6 @@ app = FastAPI(
 )
 
 settings = get_settings()
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Request-ID", "Authorization"],
-)
 
 
 @app.middleware("http")
@@ -180,6 +173,17 @@ async def request_id_middleware(request: Request, call_next):
     return response
 
 
+# Apply CORS to early responses from the request limits as well as route responses.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Request-ID", "Authorization"],
+    expose_headers=["X-Request-ID", "Retry-After"],
+)
+
+
 def _error_response(request: Request, status_code: int, code: str, message: str) -> JSONResponse:
     body = ErrorResponse(
         code=code,
@@ -224,6 +228,8 @@ async def validation_error_handler(request: Request, error: RequestValidationErr
 @app.exception_handler(HTTPException)
 async def http_error_handler(request: Request, error: HTTPException):
     code = {
+        401: "unauthorized",
+        403: "forbidden",
         502: "provider_unavailable",
         503: "dependency_unavailable",
     }.get(error.status_code, "internal_error")
