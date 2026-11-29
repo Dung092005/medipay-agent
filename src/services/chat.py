@@ -22,7 +22,8 @@ from src.integrations.embeddings import EmbeddingModel, get_embedding_model
 from src.integrations.langfuse import llm_invoke_config, trace_span
 from src.integrations.neo4j import Neo4jGraphStore
 from src.integrations.qdrant import QdrantVectorStore, VectorHit
-from src.models.graph import Citation, DocumentCandidate, RetrievalResult
+from src.integrations.redis_cache import RedisCacheStore
+from src.models.graph import Citation, DocumentCandidate, Relation, RetrievalResult
 from src.services.circuit import AsyncCircuitBreaker
 from src.services.llm import get_llm
 from src.services.metrics import metrics
@@ -76,6 +77,27 @@ class RetrievalBundle:
     direct_response: str = ""
     direct_citations: list[Citation] | None = None
 
+def _serialize_bundle(bundle: RetrievalBundle) -> dict[str, object]:
+    return {
+        "evidence": [item.model_dump(mode="json") for item in bundle.evidence],
+        "relations": [item.model_dump(mode="json") for item in bundle.relations],
+        "direct_response": bundle.direct_response,
+        "direct_citations": [item.model_dump(mode="json") for item in bundle.direct_citations or []],
+    }
+
+
+def _deserialize_bundle(data: dict[str, object]) -> RetrievalBundle | None:
+    try:
+        return RetrievalBundle(
+            evidence=[RetrievalResult.model_validate(item) for item in data.get("evidence", [])],
+            relations=[Relation.model_validate(item) for item in data.get("relations", [])],
+            direct_response=str(data.get("direct_response") or ""),
+            direct_citations=[Citation.model_validate(item) for item in data.get("direct_citations") or []],
+        )
+    except Exception:
+        logger.warning("Failed to deserialize cached RetrievalBundle; ignoring entry", exc_info=True)
+        return None
+
 
 class GraphRagRuntime:
     """Own request-time GraphRAG dependencies and their lifecycle."""
@@ -84,6 +106,7 @@ class GraphRagRuntime:
         self._embeddings: EmbeddingModel | None = None
         self._graph_store: Neo4jGraphStore | None = None
         self._vector_store: QdrantVectorStore | None = None
+        self._cache_store: RedisCacheStore | None = None
         self._active_release: tuple[str, int, float] | None = None
         self._embedding_cache: dict[str, tuple[list[float], float]] = {}
         self._embedding_inflight: dict[str, asyncio.Task] = {}
@@ -130,6 +153,21 @@ class GraphRagRuntime:
         if self._vector_store is None:
             self._vector_store = QdrantVectorStore()
         return self._vector_store
+
+    def _get_cache_store(self) -> RedisCacheStore | None:
+        if self._cache_store is not None:
+            return self._cache_store
+        settings = get_settings()
+        if getattr(settings, "app_env", "") == "test":
+            return None
+        redis_url = getattr(settings, "effective_redis_url", "")
+        if not redis_url:
+            return None
+        self._cache_store = RedisCacheStore(
+            url=redis_url,
+            timeout_seconds=getattr(settings, "redis_socket_timeout_seconds", 1.5),
+        )
+        return self._cache_store
 
     async def retrieve(self, query: str) -> tuple[list, list]:
         bundle = await self.retrieve_bundle(query)
@@ -351,6 +389,20 @@ class GraphRagRuntime:
             metrics.inc("retrieval_requests_total", mode="cache", outcome="success")
             metrics.observe("retrieval_duration_seconds", time.perf_counter() - started, mode="cache")
             return _copy_bundle(cached[0])
+        cache_store = self._get_cache_store()
+        if current_release and cache_store is not None:
+            redis_key = "|".join(str(part) for part in (*cache_namespace, normalized_query))
+            remote_data = await cache_store.get_json("retrieval", redis_key)
+            if isinstance(remote_data, dict):
+                remote_bundle = _deserialize_bundle(remote_data)
+                if remote_bundle is not None:
+                    self._retrieval_cache[(cache_namespace, normalized_query)] = (
+                        _copy_bundle(remote_bundle),
+                        time.monotonic(),
+                    )
+                    metrics.inc("retrieval_requests_total", mode="cache", outcome="success")
+                    metrics.observe("retrieval_duration_seconds", time.perf_counter() - started, mode="cache")
+                    return _copy_bundle(remote_bundle)
         async with trace_span(
             "retrieve-context",
             as_type="retriever",
@@ -400,6 +452,14 @@ class GraphRagRuntime:
                     oldest = min(self._retrieval_cache, key=lambda item: self._retrieval_cache[item][1])
                     self._retrieval_cache.pop(oldest, None)
                 self._retrieval_cache[cache_key] = (_copy_bundle(bundle), time.monotonic())
+                if cache_store is not None:
+                    redis_key = "|".join(str(part) for part in (*cache_key[0], normalized_query))
+                    await cache_store.set_json(
+                        "retrieval",
+                        redis_key,
+                        _serialize_bundle(bundle),
+                        ttl_seconds=getattr(settings, "redis_cache_ttl_seconds", 300),
+                    )
             metrics.inc("retrieval_requests_total", mode="provider", outcome="success")
             metrics.observe("retrieval_duration_seconds", time.perf_counter() - started, mode="provider")
             return bundle
@@ -460,13 +520,32 @@ class GraphRagRuntime:
         cached = self._embedding_cache.get(key)
         if cached and now - cached[1] < 300:
             return cached[0]
+        settings = get_settings()
+        cache_store = self._get_cache_store()
+        redis_embed_key = f"{settings.embedding_model}:{settings.embedding_dimensions}:{key}"
+
+        async def _load_or_compute() -> list[float]:
+            if cache_store is not None:
+                remote_vector = await cache_store.get_json("embedding", redis_embed_key)
+                if isinstance(remote_vector, list) and len(remote_vector) == settings.embedding_dimensions:
+                    return [float(value) for value in remote_vector]
+            computed = [float(value) for value in await self._embed_provider(query)]
+            if cache_store is not None:
+                await cache_store.set_json(
+                    "embedding",
+                    redis_embed_key,
+                    computed,
+                    ttl_seconds=getattr(settings, "redis_cache_ttl_seconds", 300),
+                )
+            return computed
+
         async with self._embedding_lock:
             task = self._embedding_inflight.get(key)
             if task is None:
-                task = asyncio.create_task(self._embed_provider(query))
+                task = asyncio.create_task(_load_or_compute())
                 self._embedding_inflight[key] = task
         try:
-            vector = [float(value) for value in await task]
+            vector = list(await task)
         finally:
             if self._embedding_inflight.get(key) is task:
                 self._embedding_inflight.pop(key, None)
@@ -1784,6 +1863,15 @@ class GraphRagRuntime:
             metrics.inc("generation_requests_total", outcome="cache")
             metrics.observe("generation_duration_seconds", time.perf_counter() - started, outcome="cache")
             return cached[0]
+        cache_store = self._get_cache_store()
+        redis_answer_key = "|".join(str(part) for part in (*answer_namespace, normalized_query, context_digest))
+        if current_release and context and cache_allowed and cache_store is not None:
+            remote_answer = await cache_store.get_json("answer", redis_answer_key)
+            if isinstance(remote_answer, str) and remote_answer:
+                self._store_answer_cache(answer_key, remote_answer)
+                metrics.inc("generation_requests_total", outcome="cache")
+                metrics.observe("generation_duration_seconds", time.perf_counter() - started, outcome="cache")
+                return remote_answer
         answer_instruction = _answer_format_instruction(query)
         async with trace_span(
             "llm-generate",
@@ -1843,6 +1931,13 @@ class GraphRagRuntime:
                 metrics.observe("generation_duration_seconds", time.perf_counter() - started, outcome="success")
                 if current_release and context and cache_allowed and content:
                     self._store_answer_cache(answer_key, content)
+                    if cache_store is not None:
+                        await cache_store.set_json(
+                            "answer",
+                            redis_answer_key,
+                            content,
+                            ttl_seconds=getattr(settings, "redis_cache_ttl_seconds", 300),
+                        )
                 if gen_span is not None:
                     gen_span.update(
                         output={
@@ -1862,6 +1957,13 @@ class GraphRagRuntime:
                 metrics.observe("generation_duration_seconds", time.perf_counter() - started, outcome="success")
                 if current_release and context and cache_allowed and value:
                     self._store_answer_cache(answer_key, value)
+                    if cache_store is not None:
+                        await cache_store.set_json(
+                            "answer",
+                            redis_answer_key,
+                            value,
+                            ttl_seconds=getattr(settings, "redis_cache_ttl_seconds", 300),
+                        )
                 if gen_span is not None:
                     gen_span.update(
                         output={
@@ -1983,6 +2085,9 @@ class GraphRagRuntime:
         if self._vector_store is not None:
             await self._vector_store.close()
             self._vector_store = None
+        if self._cache_store is not None:
+            await self._cache_store.close()
+            self._cache_store = None
         self._embeddings = None
         get_embedding_model.cache_clear()
         self._active_release = None
