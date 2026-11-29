@@ -84,13 +84,6 @@ app = FastAPI(
 )
 
 settings = get_settings()
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Request-ID", "Authorization"],
-)
 
 
 @app.middleware("http")
@@ -180,6 +173,17 @@ async def request_id_middleware(request: Request, call_next):
     return response
 
 
+# Apply CORS to early responses from the request limits as well as route responses.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Request-ID", "Authorization"],
+    expose_headers=["X-Request-ID", "Retry-After"],
+)
+
+
 def _error_response(request: Request, status_code: int, code: str, message: str) -> JSONResponse:
     body = ErrorResponse(
         code=code,
@@ -190,11 +194,12 @@ def _error_response(request: Request, status_code: int, code: str, message: str)
 
 
 def _build_rate_limiter(settings) -> RateLimiter:
-    if settings.rate_limit_redis_url:
+    if settings.effective_redis_url and settings.app_env != "test":
         return RedisRateLimiter(
-            url=settings.rate_limit_redis_url,
+            url=settings.effective_redis_url,
             limit=settings.rate_limit_requests,
             window_seconds=settings.rate_limit_window_seconds,
+            timeout_seconds=settings.redis_socket_timeout_seconds,
         )
     return InMemoryRateLimiter(
         limit=settings.rate_limit_requests,
@@ -203,17 +208,17 @@ def _build_rate_limiter(settings) -> RateLimiter:
 
 
 def _build_cost_quota(settings) -> CostQuota:
-    if settings.rate_limit_redis_url:
+    if settings.effective_redis_url and settings.app_env != "test":
         return RedisCostQuota(
-            url=settings.rate_limit_redis_url,
+            url=settings.effective_redis_url,
             limit=settings.cost_quota_units,
             window_seconds=settings.cost_quota_window_seconds,
+            timeout_seconds=settings.redis_socket_timeout_seconds,
         )
     return InMemoryCostQuota(
         limit=settings.cost_quota_units,
         window_seconds=settings.cost_quota_window_seconds,
     )
-
 
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request: Request, error: RequestValidationError):
@@ -224,6 +229,8 @@ async def validation_error_handler(request: Request, error: RequestValidationErr
 @app.exception_handler(HTTPException)
 async def http_error_handler(request: Request, error: HTTPException):
     code = {
+        401: "unauthorized",
+        403: "forbidden",
         502: "provider_unavailable",
         503: "dependency_unavailable",
     }.get(error.status_code, "internal_error")
