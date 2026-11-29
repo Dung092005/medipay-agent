@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections import deque
 from typing import Protocol
 
+logger = logging.getLogger(__name__)
 
 class RateLimiter(Protocol):
     async def allow(self, key: str) -> bool:
@@ -68,30 +70,51 @@ class RedisRateLimiter:
     return 1
     """
 
-    def __init__(self, *, url: str, limit: int, window_seconds: int) -> None:
+    def __init__(
+        self,
+        *,
+        url: str,
+        limit: int,
+        window_seconds: int,
+        timeout_seconds: float = 1.5,
+    ) -> None:
         import redis.asyncio as redis
 
         self.limit = limit
         self.window_seconds = window_seconds
-        self.client = redis.from_url(url, decode_responses=False)
+        self.client = redis.from_url(
+            url.strip(),
+            decode_responses=False,
+            socket_timeout=timeout_seconds,
+            socket_connect_timeout=timeout_seconds,
+        )
+        # Bộ dự phòng trên RAM phòng khi Redis Cloud mất kết nối
+        self._fallback = InMemoryRateLimiter(limit=limit, window_seconds=window_seconds)
 
     async def allow(self, key: str) -> bool:
         now = time.time_ns() // 1_000_000
         window = self.window_seconds * 1000
-        result = await self.client.eval(
-            self._SCRIPT,
-            2,
-            f"medipay:rate:{key}",
-            f"medipay:rate-sequence:{key}",
-            now,
-            now - window,
-            self.limit,
-            self.window_seconds + 1,
-        )
-        return bool(result)
+        try:
+            result = await self.client.eval(
+                self._SCRIPT,
+                2,
+                f"medipay:rate:{key}",
+                f"medipay:rate-sequence:{key}",
+                now,
+                now - window,
+                self.limit,
+                self.window_seconds + 1,
+            )
+            return bool(result)
+        except Exception:
+            logger.warning("Redis rate limiter failed; falling back to in-memory limiter", exc_info=True)
+            return await self._fallback.allow(key)
 
     async def close(self) -> None:
-        await self.client.aclose()
+        try:
+            await self.client.aclose()
+        except Exception:
+            logger.debug("Redis rate limiter close ignored error", exc_info=True)
 
 
 class InMemoryCostQuota:
@@ -135,23 +158,43 @@ class RedisCostQuota:
     return 1
     """
 
-    def __init__(self, *, url: str, limit: int, window_seconds: int) -> None:
+    def __init__(
+        self,
+        *,
+        url: str,
+        limit: int,
+        window_seconds: int,
+        timeout_seconds: float = 1.5,
+    ) -> None:
         import redis.asyncio as redis
 
         self.limit = limit
         self.window_seconds = window_seconds
-        self.client = redis.from_url(url, decode_responses=False)
+        self.client = redis.from_url(
+            url.strip(),
+            decode_responses=False,
+            socket_timeout=timeout_seconds,
+            socket_connect_timeout=timeout_seconds,
+        )
+        self._fallback = InMemoryCostQuota(limit=limit, window_seconds=window_seconds)
 
     async def allow(self, key: str, units: int) -> bool:
-        result = await self.client.eval(
-            self._SCRIPT,
-            1,
-            f"medipay:cost:{key}",
-            int(units),
-            self.limit,
-            self.window_seconds,
-        )
-        return bool(result)
+        try:
+            result = await self.client.eval(
+                self._SCRIPT,
+                1,
+                f"medipay:cost:{key}",
+                int(units),
+                self.limit,
+                self.window_seconds,
+            )
+            return bool(result)
+        except Exception:
+            logger.warning("Redis cost quota failed; falling back to in-memory quota", exc_info=True)
+            return await self._fallback.allow(key, units)
 
     async def close(self) -> None:
-        await self.client.aclose()
+        try:
+            await self.client.aclose()
+        except Exception:
+            logger.debug("Redis cost quota close ignored error", exc_info=True)
