@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     rate_limit_requests: int = Field(default=60, ge=1, le=10_000)
     rate_limit_window_seconds: int = Field(default=60, ge=1, le=86_400)
     rate_limit_redis_url: str = ""
+    redis_url: str = ""
+    redis_cache_ttl_seconds: int = Field(default=300, ge=10, le=86_400)
+    redis_socket_timeout_seconds: float = Field(default=1.5, gt=0.1, le=10.0)
     cost_quota_units: int = Field(default=100_000, ge=1_000, le=10_000_000)
     cost_quota_window_seconds: int = Field(default=86_400, ge=60, le=31_536_000)
     metrics_token: str = ""
@@ -102,6 +105,8 @@ class Settings(BaseSettings):
 
     # Firebase Admin SDK
     firebase_service_account_json: str = ""
+    # Audience for the web client's direct Google sign-in fallback.
+    google_client_id: str = "419992923844-mfdcpr3l6bm4rs7bmd57m8lq7jr8lvgs.apps.googleusercontent.com"
 
     @property
     def embeddings_configured(self) -> bool:
@@ -123,6 +128,10 @@ class Settings(BaseSettings):
     @property
     def effective_database_url(self) -> str:
         return self.runtime_database_url or self.database_url
+
+    @property
+    def effective_redis_url(self) -> str:
+        return (self.redis_url or self.rate_limit_redis_url).strip()
 
     @property
     def langfuse_configured(self) -> bool:
