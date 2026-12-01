@@ -6,15 +6,23 @@ import { useAuth } from "../../lib/auth-context";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { user, loading, serverStatus, signInWithGoogle } = useAuth();
+  const { user, loading, signInWithGoogle } = useAuth();
   const [signingIn, setSigningIn] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [isModal, setIsModal] = useState(false);
+
+  useEffect(() => {
+    setIsModal(new URLSearchParams(window.location.search).get("modal") === "1");
+  }, []);
 
   useEffect(() => {
     if (!loading && user) {
       router.replace(user.role === "admin" ? "/admin/review" : "/");
     }
   }, [user, loading, router]);
+
+  const pageClassName = `login-page${isModal ? " login-page--modal" : ""}`;
+  const cardClassName = `login-card${isModal ? " login-card--modal" : ""}`;
 
   const handleGoogleLogin = async () => {
     try {
@@ -33,8 +41,8 @@ export default function LoginPage() {
 
   if (loading) {
     return (
-      <main className="login-page">
-        <div className="login-card">
+      <main className={pageClassName}>
+        <div className={cardClassName}>
           <div className="login-spinner" />
           <p>Đang kiểm tra phiên đăng nhập...</p>
         </div>
@@ -45,19 +53,10 @@ export default function LoginPage() {
   if (user) return null;
 
   return (
-    <main className="login-page">
-      <section className="login-card" aria-labelledby="login-title">
-        <div className="login-brand">
-          <div className="login-brand-mark">
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 2c.6 5 2 7.4 7 8-5 .6-6.4 3-7 8-.6-5-2-7.4-7-8 5-.6 6.4-3 7-8Z" />
-              <path d="M19 16c.2 1.7.8 2.8 2.5 3-1.7.2-2.3 1.3-2.5 3-.2-1.7-.8-2.8-2.5-3 1.7-.2 2.3-1.3 2.5-3Z" />
-            </svg>
-          </div>
-          <div>
-            <strong>BHYT AI</strong>
-            <small>Trợ lý pháp luật & viện phí y tế</small>
-          </div>
+    <main className={pageClassName}>
+      <section className={cardClassName} aria-labelledby="login-title">
+        <div className={`login-brand${isModal ? " login-brand--modal" : ""}`}>
+          <img className="login-brand-logo" src="/brand/medipay-wordmark.png" alt="MediPay" />
         </div>
 
         <div className="login-heading">
@@ -96,21 +95,12 @@ export default function LoginPage() {
           )}
         </button>
 
-        <div className="login-server-badge">
-          <span className={`status-indicator ${serverStatus === "ready" ? "ready" : "warming"}`} />
-          {serverStatus === "ready" ? (
-            <span>Máy chủ AI đã sẵn sàng</span>
-          ) : (
-            <span>Đang làm ấm máy chủ đám mây...</span>
-          )}
-        </div>
-
         <p className="login-notice">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="12" cy="12" r="9" />
             <path d="M12 11v5M12 8h.01" />
           </svg>
-          Bảo mật thông tin & chỉ sử dụng để xác thực danh tính tra cứu.
+          Bảo mật thông tin người dùng tra cứu.
         </p>
       </section>
     </main>
