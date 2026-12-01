@@ -1187,8 +1187,12 @@
     frame.addEventListener("load", () => {
       if (!frameStarted) return;
       try {
-        if (frame.contentWindow.location.pathname === "/login") loginPageLoaded = true;
-        else if (loginPageLoaded) dialog.close();
+        const nextPath = frame.contentWindow.location.pathname;
+        if (nextPath === "/login") loginPageLoaded = true;
+        else if (loginPageLoaded) {
+          dialog.close();
+          window.location.href = nextPath || "/chat";
+        }
       } catch {}
     });
 
@@ -1210,7 +1214,11 @@
       routeWatcher = window.setInterval(() => {
         if (!loginPageLoaded) return;
         try {
-          if (frame.contentWindow.location.pathname !== "/login") dialog.close();
+          const nextPath = frame.contentWindow.location.pathname;
+          if (nextPath && nextPath !== "/login") {
+            dialog.close();
+            window.location.href = nextPath;
+          }
         } catch {}
       }, 400);
     });
