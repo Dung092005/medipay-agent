@@ -17,15 +17,14 @@ export const authBypassEnabled =
 
 export const firebaseConfigured = Boolean(
   firebaseConfig.apiKey &&
-    firebaseConfig.authDomain &&
-    firebaseConfig.projectId &&
-    firebaseConfig.appId
+  firebaseConfig.authDomain &&
+  firebaseConfig.projectId &&
+  firebaseConfig.appId
 );
 
 function getFirebaseApp(): FirebaseApp | null {
-  if (!firebaseConfigured) {
-    return null;
-  }
+  if (!firebaseConfigured) return null;
+  // Tránh khởi tạo lại khi Next.js Fast Refresh (HMR)
   return getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
 }
 
