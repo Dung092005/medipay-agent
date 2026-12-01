@@ -11,7 +11,7 @@ import { useAuth } from "../lib/auth-context";
 import { AuthRoute } from "../components/auth-route";
 
 type ChatMessage = { role: "user" | "assistant"; content: string; id: string; citations?: ChatCitation[] };
-type IconName = "arrow" | "book" | "chat" | "check" | "chevron" | "close" | "document" | "help" | "history" | "logout" | "menu" | "new" | "review" | "search" | "shield" | "spark" | "user";
+type IconName = "arrow" | "book" | "chat" | "check" | "chevron" | "close" | "document" | "help" | "history" | "key" | "logout" | "menu" | "new" | "review" | "search" | "shield" | "spark" | "user";
 
 const chatErrorMessages = new Map([
   ["unauthorized", "Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại."],
@@ -253,6 +253,7 @@ export default function HomePage() {
         <nav className="bhyt-nav" onClick={() => setMobileMenuOpen(false)}>
           <a className="bhyt-nav-item is-active" href="#main-chat"><Icon name="chat" /><span>Tra cứu BHYT</span></a>
           <button className="bhyt-nav-item" type="button" onClick={() => chooseTopic(topicCards[2].question)}><Icon name="document" /><span>Hướng dẫn thủ tục</span></button>
+          <a className="bhyt-nav-item" href="/developers" title="API Keys" aria-label="API Keys"><Icon name="key" /><span>API Keys</span></a>
           <button className="bhyt-nav-item" type="button" onClick={() => inputRef.current?.focus()}><Icon name="help" /><span>Trợ giúp &amp; Hỏi đáp</span></button>
         </nav>
 
@@ -458,6 +459,7 @@ function CitationCard({ citation, expanded, onToggle }: { citation: ChatCitation
 
 function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, ReactNode> = {
+    key: <><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-3 3 3 3m-6 0 3 3"/></>,
     arrow: <><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></>,
     book: <><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H13v16h4.5a2.5 2.5 0 0 1 2.5 2.5z"/></>,
     chat: <><path d="M21 12a8 8 0 0 1-8 8H6l-4 2 1.5-4A9 9 0 1 1 21 12Z"/><path d="M8 12h.01M12 12h.01M16 12h.01"/></>,

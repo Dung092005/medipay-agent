@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from src.api.auth_routes import router as auth_router
+from src.api.developer import router as developer_router
 from src.api.limits import (
     CostQuota,
     InMemoryCostQuota,
@@ -95,7 +96,8 @@ async def request_id_middleware(request: Request, call_next):
     started = time.perf_counter()
     try:
         if request.method == "POST" and request.url.path in {
-            "/api/v1/chat", "/api/v1/chat/stream", "/api/v1/analyze"
+            "/api/v1/chat", "/api/v1/chat/stream", "/api/v1/analyze",
+            "/api/v1/developer/chat", "/api/v1/chat/completions"
         }:
             settings = get_settings()
             content_length = request.headers.get("content-length")
@@ -109,7 +111,8 @@ async def request_id_middleware(request: Request, call_next):
                     response.headers["X-Request-ID"] = request_id
                     return response
             if request.method == "POST" and request.url.path in {
-                "/api/v1/chat", "/api/v1/chat/stream", "/api/v1/analyze"
+                "/api/v1/chat", "/api/v1/chat/stream", "/api/v1/analyze",
+            "/api/v1/developer/chat", "/api/v1/chat/completions"
             }:
                 # Content-Length is optional for chunked uploads. Wrap ASGI
                 # receive so the limit is enforced before Pydantic buffers the
@@ -230,6 +233,10 @@ async def http_error_handler(request: Request, error: HTTPException):
     code = {
         401: "unauthorized",
         403: "forbidden",
+        404: "not_found",
+        409: "conflict",
+        422: "invalid_request",
+        429: "rate_limited",
         502: "provider_unavailable",
         503: "dependency_unavailable",
     }.get(error.status_code, "internal_error")
@@ -244,6 +251,7 @@ async def unexpected_error_handler(request: Request, error: Exception):
 
 app.include_router(router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
+app.include_router(developer_router, prefix="/api/v1")
 
 
 @app.get(
