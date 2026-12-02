@@ -99,7 +99,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      background: #029c32;
+      background: #047d24;
       color: #FAF7F2;
       font-family: "Be Vietnam Pro", "Inter Tight", Inter, Arial, sans-serif;
       border-bottom: 1px solid rgba(255, 255, 255, 0.16);
@@ -231,7 +231,7 @@
     }
 
     .join:hover {
-      background: #FFFFFF;
+      background: #e7e9e5;
       border-color: #FFFFFF;
       color: #0F5C5E;
     }
@@ -249,7 +249,7 @@
       padding: clamp(16px, 2.2vh, 26px) clamp(40px, calc(112 * var(--u)), 112px);
       border-top: 1px solid rgba(255, 255, 255, 0.14);
       border-bottom: 1px solid rgba(255, 255, 255, 0.14);
-      background: #029c32;
+      background: #047d24;
       color: #FAF7F2;
     }
 
@@ -259,7 +259,7 @@
 
     .stats-content {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       align-items: center;
       justify-items: center;
       column-gap: calc(32 * var(--u));
@@ -291,7 +291,7 @@
     }
 
     .sprout {
-      justify-self: end;
+      justify-self: center;
       width: auto;
       height: clamp(64px, calc(90 * var(--u)), 96px);
       overflow: visible;
@@ -377,6 +377,11 @@
         row-gap: 20px;
       }
 
+      .stats-brand-mark {
+        width: 36px;
+        height: 36px;
+      }
+
       .stat-number {
         margin-bottom: 6px;
         font-size: clamp(24px, 6.8vw, 35px);
@@ -394,6 +399,7 @@
         width: 48px;
         height: 76px;
         align-self: center;
+        grid-column: 1 / -1;
       }
     }
 
@@ -1211,6 +1217,12 @@
       data-en-aria="MediPay document collection">
       <div class="stats-body">
         <div class="stats-content">
+          <svg class="sprout" viewBox="0 0 100 120" fill="none" aria-label="Mầm cây" data-vi-aria="Mầm cây"
+            data-en-aria="A small sprout" style="transform: scaleX(-1);">
+            <path d="M49.5 100V60m0 17C34 78 24 69 23 52c16 0 26 8 26.5 25Zm.5-16C52 38 64 25 82 23c0 20-12 34-31 38Z"
+              stroke="#FAF7F2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M32 101h36" stroke="#FAF7F2" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
           <div class="stat"><strong class="stat-number">318</strong><span class="stat-label"
               data-vi="Văn bản trong MediPay" data-en="Documents in MediPay">Văn bản trong MediPay</span></div>
           <div class="stat"><strong class="stat-number">~11.5K</strong><span class="stat-label"
