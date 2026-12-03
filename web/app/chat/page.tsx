@@ -251,21 +251,23 @@ export default function HomePage() {
           <button className="bhyt-rail-item" type="button" aria-label="Tra cứu gần đây" title="Tra cứu gần đây" onClick={() => document.getElementById("bhyt-sidebar-recents")?.scrollIntoView({ behavior: "smooth" })}><Icon name="history" /></button>
           <button className="bhyt-rail-item" type="button" aria-label="Trợ giúp" title="Trợ giúp" onClick={() => inputRef.current?.focus()}><Icon name="help" /></button>
         </nav>
-        <div className="bhyt-rail-account">
-          <button
-            className="bhyt-account-trigger"
-            type="button"
-            aria-label="Tài khoản"
-            aria-haspopup="dialog"
-            onClick={() => setLogoutConfirmOpen(true)}
-          >
-            {user?.photoURL ? (
-              <Image src={user.photoURL} alt="" width={34} height={34} unoptimized className="bhyt-account-avatar" />
-            ) : (
-              <Image src="/brand/facebook-default-avatar.svg" alt="" width={34} height={34} className="bhyt-account-avatar" />
-            )}
-          </button>
-        </div>
+        {sidebarCollapsed ? (
+          <div className="bhyt-rail-account">
+            <button
+              className="bhyt-account-trigger"
+              type="button"
+              aria-label="Tài khoản"
+              aria-haspopup="dialog"
+              onClick={() => setLogoutConfirmOpen(true)}
+            >
+              {user?.photoURL ? (
+                <Image src={user.photoURL} alt="" width={34} height={34} unoptimized className="bhyt-account-avatar" />
+              ) : (
+                <Image src="/brand/facebook-default-avatar.svg" alt="" width={34} height={34} className="bhyt-account-avatar" />
+              )}
+            </button>
+          </div>
+        ) : null}
       </aside>
 
       <dialog
