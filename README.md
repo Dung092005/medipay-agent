@@ -1,6 +1,6 @@
 # MediPay Agent
 
-**Trợ lý AI tra cứu pháp luật Bảo hiểm Y tế (BHYT) & giải thích viện phí dựa trên kiến trúc GraphRAG có kiểm chứng trích dẫn.**
+**An evidence-grounded GraphRAG AI assistant for Vietnam Social Health Insurance (BHYT) regulations and hospital fee explanations with verifiable citations.**
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -12,40 +12,40 @@
 [![Redis](https://img.shields.io/badge/Redis-7.4%20%2F%20Upstash-DC382D?logo=redis&logoColor=white)](https://redis.io/)
 [![Docker](https://img.shields.io/badge/Docker-Distroless-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Tính năng nổi bật](#tính-năng-nổi-bật) · [Kiến trúc hệ thống](#kiến-trúc-hệ-thống) · [Dữ liệu & Release](#dữ-liệu--release-đang-phục-vụ) · [Cài đặt & Chạy Local](#cài-đặt--chạy-local) · [API Reference](#api-reference) · [Kiểm thử & Đánh giá](#kiểm-thử-chất-lượng--đánh-giá) · [Triển khai Production](#triển-khai-production--vận-hành) · [Tài liệu tham khảo](#tài-liệu-tham-khảo)
+[Key Features](#key-features) · [System Architecture](#system-architecture) · [Corpus & Active Release](#corpus--active-release) · [Tech Stack](#tech-stack) · [Local Setup](#local-setup--development) · [API Reference](#api-reference) · [Testing & Evaluation](#testing-quality--evaluation) · [Production & Ops](#production-deployment--operations) · [Documentation](#documentation)
 
 ---
 
-**Môi trường Production đang triển khai:**
+**Live Production Endpoints:**
 - **Web App (Vercel):** `https://medipay-ai.vercel.app`
 - **Backend API (Render):** `https://medipay-api-1u5t.onrender.com` (Swagger UI: `/docs` · Health: `/health` · Readiness: `/ready`)
 
-> **Nguyên tắc cốt lõi:** *Chỉ trả lời từ bằng chứng pháp lý đã kiểm chứng trong release đang hoạt động — không có bằng chứng thì từ chối suy diễn (`NO_EVIDENCE_RESPONSE`), không tự bịa Điều/Khoản hay tỷ lệ chi trả.*
+> **Core Principle:** *Every answer must be grounded strictly in verified legal evidence from the active dataset release — when supporting evidence is insufficient, the agent abstains (`NO_EVIDENCE_RESPONSE`) rather than fabricating articles, clauses, or reimbursement rates.*
 
 ---
 
-## Tính năng nổi bật
+## Key Features
 
 - **Multi-Channel Hybrid GraphRAG (`Seed → Expand → Re-retrieve → Verify`):**
-  Kết hợp tra cứu số hiệu văn bản chính xác (Exact/Metadata), Full-Text Search (`tsvector`), Semantic Search (Qdrant HNSW, `text-embedding-3-small` 1536 chiều), Title/Operative recall, cây cấu trúc **PageIndex** (`Chương → Điều → Khoản → Điểm`) và mở rộng đồ thị **Neo4j** (`approved_evidence`). Neo4j chỉ dùng để định hướng quan hệ văn bản; mọi nội dung đưa vào LLM đều được **re-retrieve & hydrate trực tiếp từ PostgreSQL** kèm kiểm tra mã băm `input_sha256`.
+  Combines exact legal document-number/metadata lookup, PostgreSQL Full-Text Search (`tsvector`), semantic search (Qdrant HNSW with `text-embedding-3-small`, 1536 dimensions), title/operative recall, hierarchical **PageIndex** resolution (`Chapter → Article → Clause → Point`), and **Neo4j** graph expansion (`approved_evidence`). Neo4j is used strictly for relationship discovery; all text fed into the LLM is **re-retrieved and hydrated directly from PostgreSQL** with `input_sha256` provenance verification.
 - **Legal Hierarchy Reranking & Jurisdiction Routing:**
-  Xếp hạng ứng viên theo thứ bậc hiệu lực pháp luật (`Luật > Nghị định > Văn bản hợp nhất > Thông tư > Địa phương`) và định tuyến phạm vi 2 tầng: tự động ưu tiên văn bản Trung ương cho các câu hỏi chính sách chung toàn quốc, hoặc ưu tiên văn bản Hà Nội / tỉnh được nêu khi hỏi về biểu giá và hỗ trợ địa phương.
+  Ranks retrieved passages according to Vietnamese statutory authority (`Law > Decree > Consolidated Document > Circular > Local Regulations`) and applies two-tier jurisdiction routing: prioritizing national regulations for country-wide policy questions, while boosting Hanoi or explicitly named provincial regulations for local fee schedules and subsidy rules.
 - **Guardrail & Public Citation Contract:**
-  Tự động lọc bỏ 100% mã định danh nội bộ (`EVIDENCE_ID`, `DOCUMENT_ID`, `CHUNK_ID`, `SHA-256`, khối suy luận ẩn). Endpoint SSE `/api/v1/chat/stream` chỉ phát sự kiện `final` sau khi toàn bộ bước xác minh bằng chứng và guardrail hoàn tất, kèm danh sách trích dẫn công khai và liên kết nguồn chính thức (`source_url`).
-- **Redis L2 Cache & Distributed Protection (Fail-open):**
-  Cache 2 tầng (**L1 RAM** + **L2 Redis** qua [redis_cache.py](src/integrations/redis_cache.py)) cho query `embedding`, `RetrievalBundle` (gắn theo `release_id`), và câu trả lời `low-risk` (loại trừ các intent `temporal`, `relational` và truy vấn yêu cầu xác minh bằng chứng). Kết hợp `RedisRateLimiter` (sliding-window Lua script) và `RedisCostQuota` (atomic Lua script) trong [limits.py](src/api/limits.py) với cơ chế tự lùi về RAM (`InMemoryRateLimiter` / `InMemoryCostQuota`) khi Redis gián đoạn.
-- **Resilience & Zero-Downtime Cutover:**
-  Trang bị `AsyncCircuitBreaker`, singleflight `asyncio.Lock` chống gọi trùng embedding, giới hạn dung lượng chunked request body (`MAX_REQUEST_BODY_BYTES`), và cơ chế cutover dữ liệu không gián đoạn qua Qdrant alias `medical_legal_active` kết hợp con trỏ `ops.active_release` trong PostgreSQL.
-- **Ứng dụng Web & Admin Review Queue:**
-  Giao diện **Next.js 16 + React 19** gồm landing page tĩnh ([web/app/route.ts](web/app/route.ts) → [web/public/landing.html](web/public/landing.html)), chat streaming hiển thị tiến trình từng bước (`started` → `retrieve_vectors` → `assemble_context` → `verify_evidence` → `generate` → `guardrail`), quản lý lịch sử hội thoại theo tài khoản (Firebase Auth / Google OAuth), và trang kiểm duyệt quản trị (`/admin/review`) có nhật ký audit.
+  Strips 100% of internal identifiers (`EVIDENCE_ID`, `DOCUMENT_ID`, `CHUNK_ID`, `SHA-256`, hidden reasoning blocks) before responses leave the backend. The SSE endpoint `/api/v1/chat/stream` emits the `final` event only after evidence verification and guardrails complete, attaching public citations and official source links (`source_url`).
+- **Fail-Open Redis L2 Cache & Distributed Protection:**
+  Two-tier caching (**L1 in-memory** + **L2 Redis** via [redis_cache.py](src/integrations/redis_cache.py)) for query `embedding` vectors, release-scoped `RetrievalBundle` payloads, and `low-risk` answers (excluding `temporal`, `relational`, and evidence-verification intents). Pairs with Lua-backed `RedisRateLimiter` (sliding window) and `RedisCostQuota` (atomic counter) in [limits.py](src/api/limits.py), automatically falling back to `InMemoryRateLimiter` / `InMemoryCostQuota` if Redis is unavailable.
+- **Resilience & Zero-Downtime Release Cutover:**
+  Built-in `AsyncCircuitBreaker`, singleflight `asyncio.Lock` deduplication for concurrent embedding calls, streaming chunked-body size enforcement (`MAX_REQUEST_BODY_BYTES`), and atomic zero-downtime data cutovers via Qdrant alias `medical_legal_active` and PostgreSQL `ops.active_release`.
+- **Web Application & Admin Review Queue:**
+  Built with **Next.js 16 + React 19**, featuring a static landing page ([web/app/route.ts](web/app/route.ts) → [web/public/landing.html](web/public/landing.html)), step-by-step SSE chat progress (`started` → `retrieve_vectors` → `assemble_context` → `verify_evidence` → `generate` → `guardrail`), per-user conversation history (Firebase Auth / Google OAuth), and an Admin Review Queue (`/admin/review`) with audit trails.
 
 ---
 
-## Kiến trúc hệ thống
+## System Architecture
 
 ```mermaid
 flowchart TB
-    User["Người dùng / Quản trị viên"] --> Web["Next.js 16 Web UI<br/>(Landing · Chat SSE · Admin Review)"]
+    User["User / Reviewer"] --> Web["Next.js 16 Web UI<br/>(Landing · Chat SSE · Admin Review)"]
     Web --> API["FastAPI Backend (src/main.py)<br/>Request-ID · Body Guard · Rate Limit · Cost Quota · Auth"]
 
     API --> Agent["LangGraph Agent (src/agents/graph.py)<br/>intake → extract_entities → retrieve_vectors →<br/>assemble_context → verify_evidence → generate → guardrail"]
@@ -53,7 +53,7 @@ flowchart TB
 
     Runtime --> PG[("PostgreSQL / Supabase<br/>Canonical Corpus · FTS · PageIndex<br/>Conversations · Review Queue")]
     Runtime --> QD[("Qdrant Vector DB<br/>Alias: medical_legal_active<br/>1536d HNSW")]
-    Runtime --> NEO[("Neo4j Knowledge Graph<br/>approved_evidence<br/>Sửa đổi · Thay thế · Hướng dẫn")]
+    Runtime --> NEO[("Neo4j Knowledge Graph<br/>approved_evidence<br/>Amends · Supersedes · Guides")]
     Runtime --> RD[("Redis<br/>L2 Cache (Embedding / Bundle / Answer)<br/>Sliding-window Rate Limit & Cost Quota")]
     API -.-> RD
 
@@ -62,47 +62,47 @@ flowchart TB
     API -.-> OBS["Observability<br/>Langfuse Tracing · Prometheus /metrics"]
 ```
 
-### Vai trò của 4 hệ thống lưu trữ & bộ nhớ đệm
+### Data & Cache Stores
 
-| Thành phần | Vai trò chính | Dịch vụ Production | Bản tự host Local (`docker-compose.yml`) |
+| Store | Primary Responsibility | Production Managed Service | Local Docker (`docker-compose.yml`) |
 | :--- | :--- | :--- | :--- |
-| **PostgreSQL** | Kho dữ liệu gốc (*Source of Truth*): văn bản chuẩn, chunks, cấu trúc `legal_units` (PageIndex), Full-Text Search `tsvector`, hội thoại, hàng đợi duyệt | Supabase PostgreSQL | `postgres:16.4-alpine` (port `55432`) |
-| **Qdrant** | Vector database phục vụ Semantic Search trên alias `medical_legal_active` | Qdrant Cloud | `qdrant/qdrant:v1.19.0` (port `56333`) |
-| **Neo4j** | Knowledge Graph lưu quan hệ giữa các văn bản (`approved_evidence`) phục vụ bước Expand | Neo4j Aura | `neo4j:5.26-community` (ports `57474` / `57687`) |
-| **Redis** | L2 Cache (embedding, retrieval bundle, low-risk answer) và Distributed Rate Limit / Cost Quota (fail-open sang RAM) | Upstash Redis (`rediss://`) | `redis:7.4-alpine` |
+| **PostgreSQL** | Canonical source of truth: normalized legal documents, chunks, `legal_units` (PageIndex), `tsvector` full-text search, conversation history, and review queue | Supabase PostgreSQL | `postgres:16.4-alpine` (port `55432`) |
+| **Qdrant** | Vector store for semantic recall served behind the `medical_legal_active` alias | Qdrant Cloud | `qdrant/qdrant:v1.19.0` (port `56333`) |
+| **Neo4j** | Knowledge graph storing `approved_evidence` inter-document relations for graph expansion | Neo4j Aura | `neo4j:5.26-community` (ports `57474` / `57687`) |
+| **Redis** | L2 cache (embeddings, retrieval bundles, low-risk answers) and distributed rate limit / cost quota with fail-open in-memory fallback | Upstash Redis (`rediss://`) | `redis:7.4-alpine` |
 
 ---
 
-## Dữ liệu & Release đang phục vụ
+## Corpus & Active Release
 
-Thông tin release đang phục vụ thực tế được ghi nhận tại [docs/SERVING_CORPUS.md](docs/SERVING_CORPUS.md):
+Active serving release metrics recorded in [docs/SERVING_CORPUS.md](docs/SERVING_CORPUS.md):
 
-| Thông số | Giá trị hiện tại |
+| Metric | Current Value |
 | :--- | :--- |
 | **Dataset / Release ID** | `snapshot-5dfc6bb64d046a1c` |
-| **Thư mục corpus serving** | `data/clean/serving_p151_hanoi/` |
-| **Số lượng văn bản** | `318` văn bản (`314` `answer_ready`; ~65 văn bản Trung ương + địa phương, có module Hà Nội) |
-| **PostgreSQL chunks** | `~11,546` chunks |
-| **Qdrant vectors** | `~10,112` vectors (`text-embedding-3-small`, `1536` chiều, alias `medical_legal_active`) |
-| **Neo4j graph** | `318` nodes / `173` relationships |
+| **Serving Corpus Directory** | `data/clean/serving_p151_hanoi/` |
+| **Documents** | `318` documents (`314` `answer_ready`; ~65 national regulations + provincial documents including the Hanoi module) |
+| **PostgreSQL Chunks** | `~11,546` chunks |
+| **Qdrant Vectors** | `~10,112` vectors (`text-embedding-3-small`, `1536` dims, alias `medical_legal_active`) |
+| **Neo4j Graph** | `318` nodes / `173` relationships |
 
-### Quy trình phát hành dữ liệu (Offline Release Pipeline)
+### Offline Release Pipeline
 
 ```text
 CSV corpus (data/clean/serving_*)
    → build canonical snapshot
-   → embed_snapshot (tạo embedding vectors)
-   → ingest PostgreSQL (văn bản chuẩn, chunks, PageIndex, tsvector)
-   → qdrant_release --activate (upload vector & chuyển alias medical_legal_active)
-   → import Neo4j (nodes & edges theo cùng dataset_id)
-   → align_release_registry (đồng bộ 3 projection = ready & kích hoạt ops.active_release)
+   → embed_snapshot (generate passage embeddings)
+   → ingest PostgreSQL (canonical documents, chunks, PageIndex, tsvector)
+   → qdrant_release --activate (upload vectors & switch medical_legal_active alias)
+   → import Neo4j (nodes & edges scoped to dataset_id)
+   → align_release_registry (mark all 3 projections ready & activate ops.active_release)
 ```
 
 ---
 
-## Công nghệ sử dụng
+## Tech Stack
 
-| Lớp hệ thống | Công nghệ & Thư viện chính |
+| Layer | Technologies & Libraries |
 | :--- | :--- |
 | **Backend API** | Python 3.11+, FastAPI, Uvicorn, Pydantic v2, SQLAlchemy 2 (Async) + `asyncpg` |
 | **AI & GraphRAG** | LangGraph, LangChain, Google GenAI / Vertex AI (`gemini-3.1-flash-lite`), OpenRouter / OpenAI Embeddings (`text-embedding-3-small`), `tiktoken` |
@@ -113,14 +113,14 @@ CSV corpus (data/clean/serving_*)
 
 ---
 
-## Cấu trúc dự án
+## Project Structure
 
 ```text
 .
-├── src/                        # Backend FastAPI, LangGraph & GraphRAG runtime
+├── src/                        # FastAPI backend, LangGraph & GraphRAG runtime
 │   ├── agents/                 # LangGraph state graph, nodes & system prompts
-│   ├── api/                    # Routes (/chat, /chat/stream, /auth, /admin/reviews), rate limit, public contract
-│   ├── application/            # Use-cases & LangGraph adapters
+│   ├── api/                    # Routes (/chat, /chat/stream, /auth, /admin/reviews), rate limits, public contract
+│   ├── application/            # Application use-cases & LangGraph adapters
 │   ├── db/                     # SQLAlchemy models, async session, GraphRepository
 │   ├── domain/                 # Domain ports & claim verification models
 │   ├── graph_rag/              # Chunking, extraction, ingestion & retrieval primitives
@@ -130,87 +130,87 @@ CSV corpus (data/clean/serving_*)
 │   ├── config.py               # Settings & production contract validation
 │   ├── main.py                 # FastAPI entrypoint, middleware, /health, /ready, /metrics
 │   └── runtime_entrypoint.py   # Container entrypoint
-├── web/                        # Frontend Next.js 16 (App Router)
+├── web/                        # Next.js 16 Frontend (App Router)
 │   ├── app/                    # route.ts (landing), /chat, /login, /admin/review
 │   ├── components/             # Auth guard, OAuth bridge, Admin review UI components
 │   ├── lib/                    # API client (SSE stream), AuthContext, Firebase client
-│   └── public/                 # landing.html, brand assets & BHYT mockups
-├── database/                   # Quản trị DB, schema, pipeline & cutover tools
-│   ├── postgres/               # Forward/rollback SQL migrations & runner (DDL authority duy nhất)
-│   ├── qdrant/                 # Hợp đồng Qdrant projection & release tools
+│   └── public/                 # landing.html, brand assets & BHYT card mockups
+├── database/                   # DB management, schema, offline pipeline & cutover tooling
+│   ├── postgres/               # Forward/rollback SQL migrations & runner (sole DDL authority)
+│   ├── qdrant/                 # Qdrant projection contract & release notes
 │   ├── neo4j/                  # Graph importer & tests
 │   ├── pipeline/               # Offline canonicalization, indexing & ingest
-│   ├── corpus/                 # Build corpus, parity checks, backup/restore, ablation scripts
-│   ├── audit/                  # Công cụ audit dữ liệu read-only
-│   └── firebase/               # Helper xác thực phía client
-├── packages/corpus_pipeline/   # Package xử lý canonical, PageIndex & bóc tách bảng biểu
-├── eval/                       # Harness đánh giá (golden_eval, bhyt_eval, custom_bhxh_eval) & kết quả
+│   ├── corpus/                 # Corpus builders, parity checks, backup/restore & ablation tools
+│   ├── audit/                  # Read-only corpus audit tooling
+│   └── firebase/               # Client-side Firebase auth helpers
+├── packages/corpus_pipeline/   # Reusable canonicalization, PageIndex, table & retrieval helpers
+├── eval/                       # Evaluation harness (golden_eval, bhyt_eval, custom_bhxh_eval) & reports
 ├── tests/                      # Unit, API, agent, DB, integration, answer-quality & red-team tests
-├── scripts/                    # Kiểm tra env/deploy contract, smoke-test Redis/Qdrant, build corpus
-├── ops/                        # Runbooks (deploy, observability, restore, secret rotation) & Prometheus alerts
+├── scripts/                    # Env/deploy/platform contract checks, Redis & Qdrant smoke checks, drills
+├── ops/                        # Operational runbooks (deploy, observability, restore, secret rotation) & alerts
 ├── requirements/               # Split lockfiles: runtime, dev, migrate, pipeline (.in / .lock)
-├── docs/                       # Tài liệu thuyết trình, corpus serving, hướng dẫn Qdrant & Redis
-├── data/                       # Dữ liệu corpus & benchmark (clean/, eval/)
-├── presentation/               # Tài liệu trình bày & demo
-├── docker-compose.yml          # Stack local-full (Postgres, Qdrant, Neo4j, Redis, Migrate, API, Web)
-├── Dockerfile                  # Production multi-stage Distroless image cho Backend API
-├── render.yaml                 # Blueprint cấu hình Render cho medipay-api
-└── Makefile                    # Tập lệnh chuẩn hóa dev, check, build, deploy contract
+├── docs/                       # Presentation guides, serving corpus stats, Qdrant & Redis setup
+├── data/                       # Legal corpus & benchmark datasets (clean/, eval/)
+├── presentation/               # Pitch deck & demo materials
+├── docker-compose.yml          # Full local stack (Postgres, Qdrant, Neo4j, Redis, Migrate, API, Web)
+├── Dockerfile                  # Production multi-stage Distroless image for Backend API
+├── render.yaml                 # Render Blueprint for medipay-api
+└── Makefile                    # Standardized dev, check, build & deploy-contract commands
 ```
 
 ---
 
-## Cài đặt & Chạy Local
+## Local Setup & Development
 
-### Yêu cầu hệ thống
+### Prerequisites
 
-- **Python `3.11+`** và **`uv`** (khuyến nghị) hoặc `pip`
-- **Node.js `20+`** và `npm`
-- **Docker & Docker Compose** (nếu chạy toàn bộ stack container `local-full`)
+- **Python `3.11+`** and **`uv`** (recommended) or `pip`
+- **Node.js `20+`** and `npm`
+- **Docker & Docker Compose** (required when running the full containerized `local-full` stack)
 
-### Cách 1: Chạy Full-Stack bằng Docker Compose (`local-full`)
+### Option 1: Full-Stack via Docker Compose (`local-full`)
 
-Khởi chạy trọn bộ **PostgreSQL + Qdrant + Neo4j + Redis + Migrate + Backend API + Frontend Web**:
+Starts **PostgreSQL + Qdrant + Neo4j + Redis + Migration job + Backend API + Frontend Web**:
 
-1. Tạo file `.env` từ mẫu:
+1. Create `.env` from the template:
    ```bash
    cp .env.example .env
    ```
-   *(Điền các biến provider AI cần thiết như `OPENAI_API_KEY` hoặc cấu hình Google Vertex AI và Firebase trong `.env`.)*
+   *(Populate your LLM/embedding keys such as `OPENAI_API_KEY` or Google Vertex AI & Firebase configuration in `.env`.)*
 
-2. Khởi chạy toàn bộ dịch vụ:
+2. Launch the full stack:
    ```bash
    make dev
-   # Hoặc chạy trực tiếp:
+   # Or directly:
    docker compose --profile local-full up -d --build
    ```
 
-3. Kiểm tra trạng thái hệ thống:
+3. Verify the running services:
    - Web UI: `http://localhost:3000`
-   - Backend API: `http://localhost:8000` (Swagger: `http://localhost:8000/docs`)
-   - Health & Readiness: `make health` (hoặc gọi `GET /health` và `GET /ready`)
-   - Dừng stack: `make down`
+   - Backend API: `http://localhost:8000` (Swagger UI: `http://localhost:8000/docs`)
+   - Health & Readiness: `make health` (or `GET /health` and `GET /ready`)
+   - Stop services: `make down`
 
-### Cách 2: Chạy trực tiếp trên máy (Dev Mode)
+### Option 2: Native Local Development (Dev Mode)
 
 <details>
-<summary><strong>Hướng dẫn cho Windows (PowerShell)</strong></summary>
+<summary><strong>Windows (PowerShell)</strong></summary>
 
-1. Tạo môi trường ảo Python 3.11 và cài dependency từ lockfile:
+1. Create a Python 3.11 virtual environment and install locked dependencies:
    ```powershell
    uv venv --python 3.11 .venv
    uv pip install --python .\.venv\Scripts\python.exe --require-hashes -r requirements\dev.lock
    npm --prefix web ci
    ```
 
-2. Tạo file môi trường:
+2. Copy environment templates:
    ```powershell
    Copy-Item .env.example .env
    Copy-Item web\.env.example web\.env.local
    ```
-   Sau đó cập nhật thông tin kết nối DB/LLM/Firebase trong `.env` và `web\.env.local`.
+   Fill in your database, LLM/embedding, and Firebase settings in `.env` and `web\.env.local`.
 
-3. Kiểm tra hợp đồng biến môi trường và khởi chạy Backend + Frontend:
+3. Validate the environment contract and start Backend + Frontend:
    ```powershell
    .\.venv\Scripts\python.exe scripts\check_env_contract.py --env-file .env --mode local
 
@@ -224,13 +224,13 @@ Khởi chạy trọn bộ **PostgreSQL + Qdrant + Neo4j + Redis + Migrate + Back
 </details>
 
 <details>
-<summary><strong>Hướng dẫn cho Linux / macOS (Makefile)</strong></summary>
+<summary><strong>Linux / macOS (Makefile)</strong></summary>
 
 ```bash
 cp .env.example .env
 cp web/.env.example web/.env.local
 
-# Cài đặt toàn bộ Python (.venv từ requirements/dev.lock) + Node dependencies + kiểm tra .env
+# Install locked Python (.venv from requirements/dev.lock) + Node dependencies & validate .env
 make setup
 
 # Terminal 1 — Backend API
@@ -242,65 +242,65 @@ npm --prefix web run dev
 
 </details>
 
-### Biến môi trường chính
+### Key Environment Variables
 
-Xem danh sách đầy đủ tại [.env.example](.env.example) và [web/.env.example](web/.env.example).
+See [.env.example](.env.example) and [web/.env.example](web/.env.example) for the complete reference.
 
-| Nhóm | Biến tiêu biểu | Ghi chú |
+| Group | Key Variables | Notes |
 | :--- | :--- | :--- |
-| **App & Guard** | `APP_ENV`, `CORS_ORIGINS`, `MAX_REQUEST_BODY_BYTES`, `ALLOW_GUEST_ACCESS` | `production` bắt buộc cấu hình đủ DB, auth, explicit CORS và `METRICS_TOKEN`. |
-| **PostgreSQL** | `RUNTIME_DATABASE_URL`, `DATABASE_URL`, `MIGRATION_DATABASE_URL` | API dùng `RUNTIME_DATABASE_URL`/`DATABASE_URL`; DDL chỉ chạy qua `MIGRATION_DATABASE_URL`. |
-| **Qdrant & Neo4j** | `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION`, `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` | Alias mặc định là `medical_legal_active`. Xem thêm [docs/QDRANT_SETUP.md](docs/QDRANT_SETUP.md). |
-| **Redis (Tùy chọn)** | `REDIS_URL`, `RATE_LIMIT_REDIS_URL`, `REDIS_CACHE_TTL_SECONDS`, `REDIS_SOCKET_TIMEOUT_SECONDS` | `effective_redis_url` ưu tiên `REDIS_URL`, nếu trống lấy `RATE_LIMIT_REDIS_URL`. Để trống vẫn chạy bình thường (fallback về RAM). Xem [docs/REDIS_SETUP.md](docs/REDIS_SETUP.md). |
-| **LLM & Embedding** | `LLM_PROVIDER`, `MODEL_NAME`, `GOOGLE_PROJECT_ID`, `GOOGLE_LOCATION`, `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL` | Mặc định production dùng Google Vertex AI (`gemini-3.1-flash-lite`) và OpenRouter (`openai/text-embedding-3-small`, 1536 dims). |
-| **Auth & Monitoring** | `FIREBASE_SERVICE_ACCOUNT_JSON`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `METRICS_TOKEN` | Không bao giờ đưa `FIREBASE_SERVICE_ACCOUNT_JSON` hoặc secret key vào frontend `web/`. |
-| **Frontend (`web/`)** | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_FIREBASE_*` | Chỉ chứa cấu hình public phía client. |
+| **App & Guard** | `APP_ENV`, `CORS_ORIGINS`, `MAX_REQUEST_BODY_BYTES`, `ALLOW_GUEST_ACCESS` | `production` enforces strict startup validation (DBs, auth, explicit CORS, `METRICS_TOKEN`). |
+| **PostgreSQL** | `RUNTIME_DATABASE_URL`, `DATABASE_URL`, `MIGRATION_DATABASE_URL` | API runtime uses `RUNTIME_DATABASE_URL`/`DATABASE_URL`; DDL runs exclusively via `MIGRATION_DATABASE_URL`. |
+| **Qdrant & Neo4j** | `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION`, `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` | Default Qdrant alias is `medical_legal_active`. See [docs/QDRANT_SETUP.md](docs/QDRANT_SETUP.md). |
+| **Redis (Optional)** | `REDIS_URL`, `RATE_LIMIT_REDIS_URL`, `REDIS_CACHE_TTL_SECONDS`, `REDIS_SOCKET_TIMEOUT_SECONDS` | `effective_redis_url` prefers `REDIS_URL` and falls back to `RATE_LIMIT_REDIS_URL`. When unset or unreachable, the backend fails open to in-memory cache/limiters. See [docs/REDIS_SETUP.md](docs/REDIS_SETUP.md). |
+| **LLM & Embedding** | `LLM_PROVIDER`, `MODEL_NAME`, `GOOGLE_PROJECT_ID`, `GOOGLE_LOCATION`, `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL` | Production defaults to Google Vertex AI (`gemini-3.1-flash-lite`) and OpenRouter (`openai/text-embedding-3-small`, 1536 dims). |
+| **Auth & Monitoring** | `FIREBASE_SERVICE_ACCOUNT_JSON`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `METRICS_TOKEN` | Never expose `FIREBASE_SERVICE_ACCOUNT_JSON` or backend secrets in `web/`. |
+| **Frontend (`web/`)** | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_FIREBASE_*` | Public browser-safe configuration only. |
 
 ---
 
 ## API Reference
 
-Tài liệu OpenAPI tương tác được phục vụ tại `/docs` khi chạy API.
+Interactive OpenAPI documentation is served at `/docs` when the backend is running.
 
 ### System & Health
 
-| Method | Endpoint | Mô tả |
+| Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/` | Thông tin cơ bản và liên kết `/docs`, `/health`, `/ready` |
-| `GET` | `/health` | Liveness probe trả về trạng thái process & `APP_ENV` |
-| `GET` | `/ready` | Readiness probe kiểm tra `llm`, `embedding`, `database`, `qdrant`, `neo4j` (trả `503` nếu degraded) |
-| `GET` | `/metrics` | Prometheus metrics (production yêu cầu header `Authorization: Bearer <METRICS_TOKEN>`) |
+| `GET` | `/` | Basic service metadata and links to `/docs`, `/health`, `/ready` |
+| `GET` | `/health` | Liveness probe returning process status and `APP_ENV` |
+| `GET` | `/ready` | Readiness probe checking `llm`, `embedding`, `database`, `qdrant`, and `neo4j` (returns `503` if degraded) |
+| `GET` | `/metrics` | Prometheus metrics endpoint (requires `Authorization: Bearer <METRICS_TOKEN>` in production) |
 
 ### Agent (GraphRAG)
 
-| Method | Endpoint | Auth | Mô tả |
+| Method | Endpoint | Auth | Description |
 | :--- | :--- | :---: | :--- |
-| `POST` | `/api/v1/chat` | Bearer Token | Trả lời đồng bộ kèm danh sách `citations` đã lọc public contract |
-| `POST` | `/api/v1/chat/stream` | Bearer Token | Stream tiến trình qua Server-Sent Events (`status` → `final` → `done`) |
-| `POST` | `/api/v1/analyze` | Bearer Token | Endpoint phân tích tương thích cho truy vấn đơn lượt |
-| `GET` | `/api/v1/status` | Public | Kiểm tra trạng thái LangGraph GraphRAG agent |
+| `POST` | `/api/v1/chat` | Bearer Token | Synchronous grounded answer with sanitized public `citations` |
+| `POST` | `/api/v1/chat/stream` | Bearer Token | Streams progress via Server-Sent Events (`status` → `final` → `done`) |
+| `POST` | `/api/v1/analyze` | Bearer Token | Compatibility endpoint for single-turn legal analysis |
+| `GET` | `/api/v1/status` | Public | Returns LangGraph GraphRAG agent availability |
 
-### Auth, Hội thoại & Admin Review Queue
+### Auth, Conversations & Admin Review Queue
 
-| Method | Endpoint | Quyền | Mô tả |
+| Method | Endpoint | Role | Description |
 | :--- | :--- | :---: | :--- |
-| `GET` | `/api/v1/auth/me` | User | Lấy hồ sơ người dùng hiện tại từ bảng `users` |
-| `POST` | `/api/v1/auth/register` | User | Đăng ký / đồng bộ user từ Firebase token |
-| `GET` | `/api/v1/auth/conversations` | User | Danh sách hội thoại gần nhất của người dùng |
-| `GET` | `/api/v1/auth/conversations/{conversation_id}/turns` | User | Lịch sử các lượt hỏi-đáp trong hội thoại |
-| `DELETE` | `/api/v1/auth/conversations/{conversation_id}` | User | Xóa hội thoại thuộc quyền sở hữu của user |
-| `GET` | `/api/v1/auth/admin/reviews` | Admin | Liệt kê hàng đợi kiểm duyệt (`status`, `domain`) |
-| `GET` | `/api/v1/auth/admin/reviews/{review_id}` | Admin | Xem chi tiết item kiểm duyệt kèm nhật ký `review_audit_events` |
-| `PATCH` | `/api/v1/auth/admin/reviews/{review_id}` | Admin | Phê duyệt / từ chối item và ghi log audit |
+| `GET` | `/api/v1/auth/me` | User | Fetch the authenticated user's profile from `users` |
+| `POST` | `/api/v1/auth/register` | User | Register or sync a user record from a Firebase ID token |
+| `GET` | `/api/v1/auth/conversations` | User | List recent conversations owned by the authenticated user |
+| `GET` | `/api/v1/auth/conversations/{conversation_id}/turns` | User | Retrieve turn history for a conversation |
+| `DELETE` | `/api/v1/auth/conversations/{conversation_id}` | User | Delete an owned conversation |
+| `GET` | `/api/v1/auth/admin/reviews` | Admin | List review queue items filtered by `status` and `domain` |
+| `GET` | `/api/v1/auth/admin/reviews/{review_id}` | Admin | Fetch a review item along with its `review_audit_events` |
+| `PATCH` | `/api/v1/auth/admin/reviews/{review_id}` | Admin | Accept or reject a review item and record an audit event |
 
-### Ví dụ gọi API nhanh
+### Quick API Example
 
 ```bash
-# Kiểm tra API & phụ thuộc
+# Check API health and dependency readiness
 curl -s http://localhost:8000/health
 curl -s http://localhost:8000/ready
 
-# Gửi câu hỏi BHYT tới /api/v1/chat
+# Query the BHYT GraphRAG agent (corpus queries are in Vietnamese)
 curl -X POST http://localhost:8000/api/v1/chat \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer <FIREBASE_OR_GOOGLE_ID_TOKEN>" \
@@ -309,42 +309,42 @@ curl -X POST http://localhost:8000/api/v1/chat \
   }'
 ```
 
-Luồng sự kiện SSE từ `POST /api/v1/chat/stream` luôn bảo đảm trình tự an toàn:
-`event: status` (`started` → `retrieve_vectors` → `assemble_context` → `verify_evidence` → `generate` → `guardrail`) → `event: final` *(chỉ phát khi đã qua guardrail)* → `event: done`.
+The SSE stream from `POST /api/v1/chat/stream` follows a strict verified lifecycle:
+`event: status` (`started` → `retrieve_vectors` → `assemble_context` → `verify_evidence` → `generate` → `guardrail`) → `event: final` *(emitted only after guardrails pass)* → `event: done`.
 
 ---
 
-## Kiểm thử, Chất lượng & Đánh giá
+## Testing, Quality & Evaluation
 
 ### 1. Quality Gates & Unit / Integration Tests
 
-Chạy toàn bộ kiểm tra chất lượng (env contract, Ruff lint, ESLint, Next.js typegen/typecheck, pytest cho `tests/`, `database/*/tests`, `eval/test_*.py` và `compileall`):
+Run the full repository quality gate (environment contract, Ruff lint, ESLint, Next.js typegen/typecheck, pytest across `tests/`, `database/*/tests`, `eval/test_*.py`, and bytecode compilation):
 
 ```bash
 make check
 ```
 
-Hoặc chạy riêng các test trọng tâm trên Windows / Linux:
+Or run targeted tests and connectivity smoke checks directly:
 
 ```bash
-# Test Redis L2 Cache, Fail-open Rate Limit fallback & Chat Runtime
+# Redis L2 cache, fail-open rate-limit fallback, and Chat Runtime tests
 pytest tests/test_integrations/test_redis.py tests/test_services/test_limits.py tests/test_services/test_chat.py -v
 
-# Smoke-test kết nối thật tới Redis & Qdrant (đọc từ .env)
+# Live connectivity smoke checks (reads credentials from .env)
 python scripts/verify_redis_connection.py
 python scripts/verify_qdrant_connection.py
 ```
 
-### 2. Đánh giá chất lượng GraphRAG (RAGAS Evaluation)
+### 2. GraphRAG Evaluation (RAGAS Harness)
 
-Bộ đánh giá trong [eval/](eval/README.md) sử dụng môi trường ảo tách biệt `.eval-ragas-venv` (`ragas==0.3.9`) nhằm không ảnh hưởng dependency runtime, chấm điểm ở chế độ read-only với ngưỡng đạt **`0.60`** trên các chỉ số *faithfulness, response relevancy, context precision, context recall, factual correctness* và behavioral gates:
+The evaluation suite in [eval/](eval/README.md) runs in an isolated `.eval-ragas-venv` environment (`ragas==0.3.9`) so runtime dependencies remain untouched. Live evaluation executes read-only against the active corpus with a **`0.60`** pass threshold across *faithfulness, response relevancy, context precision, context recall, factual correctness*, and deterministic behavioral gates:
 
 ```powershell
-# Tạo venv riêng cho RAGAS (chỉ cần chạy một lần)
+# Create isolated RAGAS venv (one-time setup)
 python -m venv .eval-ragas-venv
 .\.eval-ragas-venv\Scripts\python.exe -m pip install "ragas==0.3.9" "langchain-openai<1"
 
-# Chạy đánh giá live read-only trên tập golden dataset
+# Run read-only live evaluation on the golden dataset
 .\.venv\Scripts\python.exe eval\golden_eval.py live `
   --source-dir data\raw `
   --out eval\results\canonical-live-ragas `
@@ -358,43 +358,43 @@ python -m venv .eval-ragas-venv
 
 ---
 
-## Triển khai Production & Vận hành
+## Production Deployment & Operations
 
-- **Backend ([Dockerfile](Dockerfile), [render.yaml](render.yaml)):** Build multi-stage từ `python:3.11-slim-bookworm` sang `gcr.io/distroless/python3-debian12:nonroot`, chạy quyền non-root, root filesystem chỉ đọc (`read_only: true`) trên Render.
-- **Frontend ([web/vercel.json](web/vercel.json)):** Next.js App Router triển khai trên Vercel.
-- **Kiểm tra hợp đồng trước khi deploy:**
+- **Backend ([Dockerfile](Dockerfile), [render.yaml](render.yaml)):** Multi-stage build from `python:3.11-slim-bookworm` into `gcr.io/distroless/python3-debian12:nonroot`, running non-root with a read-only root filesystem (`read_only: true`) on Render.
+- **Frontend ([web/vercel.json](web/vercel.json)):** Next.js App Router deployed on Vercel.
+- **Pre-deploy contract verification:**
   ```bash
   make env-check-production
   make deploy-contract
   make render-validate
   ```
-- **Giám sát & Cảnh báo:** Metrics Prometheus tại `/metrics` (bảo vệ bằng `METRICS_TOKEN`), quy tắc cảnh báo mẫu tại [ops/monitoring/prometheus-alerts.yml](ops/monitoring/prometheus-alerts.yml) và tracing chi tiết từng node LangGraph qua Langfuse.
-- **Runbooks vận hành:**
-  - Triển khai & Rollback: [ops/runbooks/deploy.md](ops/runbooks/deploy.md)
-  - Giám sát & Metrics: [ops/runbooks/observability.md](ops/runbooks/observability.md)
-  - Sao lưu & Khôi phục DB: [ops/runbooks/restore.md](ops/runbooks/restore.md)
-  - Xoay vòng Secret: [ops/runbooks/secret-rotation.md](ops/runbooks/secret-rotation.md)
+- **Monitoring & Alerting:** Prometheus metrics exposed at `/metrics` (protected by `METRICS_TOKEN`), alert rules defined in [ops/monitoring/prometheus-alerts.yml](ops/monitoring/prometheus-alerts.yml), and per-node LangGraph tracing via Langfuse.
+- **Operational Runbooks:**
+  - Deploy & Rollback: [ops/runbooks/deploy.md](ops/runbooks/deploy.md)
+  - Observability & Metrics: [ops/runbooks/observability.md](ops/runbooks/observability.md)
+  - Backup & Restore: [ops/runbooks/restore.md](ops/runbooks/restore.md)
+  - Secret Rotation: [ops/runbooks/secret-rotation.md](ops/runbooks/secret-rotation.md)
 
 ---
 
-## Tài liệu tham khảo
+## Documentation
 
-| Tài liệu | Nội dung |
+| Document | Scope |
 | :--- | :--- |
-| [MEDIPAY_ARCHITECTURE_EASY.md](MEDIPAY_ARCHITECTURE_EASY.md) | Giải thích kiến trúc trực quan, dễ hiểu trong 5 phút |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Tài liệu kiến trúc kỹ thuật đầy đủ |
-| [ARCHITECTURE_MEDIPAY_CURRENT.md](ARCHITECTURE_MEDIPAY_CURRENT.md) | Chi tiết kiến trúc hệ thống hiện hành |
-| [SYSTEM_ARCHITECTURE_AND_STATUS.md](SYSTEM_ARCHITECTURE_AND_STATUS.md) | Tổng hợp trạng thái môi trường cloud & các bản sửa lỗi chính |
-| [docs/HUONG_DAN_THUYET_TRINH.md](docs/HUONG_DAN_THUYET_TRINH.md) | Hướng dẫn đọc hiểu toàn bộ hệ thống & thuyết trình nhóm |
-| [docs/SERVING_CORPUS.md](docs/SERVING_CORPUS.md) | Số liệu release corpus đang phục vụ & logic routing địa phương |
-| [docs/REDIS_SETUP.md](docs/REDIS_SETUP.md) | Hướng dẫn cài đặt Upstash Redis, L2 cache & rate limit |
-| [docs/QDRANT_SETUP.md](docs/QDRANT_SETUP.md) | Hướng dẫn cấu hình Qdrant Cloud & alias |
-| [database/README.md](database/README.md) | Quy ước ranh giới schema, migrations & release projection |
-| [eval/README.md](eval/README.md) | Hướng dẫn chạy benchmark RAGAS & đọc báo cáo đánh giá |
-| [GIT_GUIDELINE.md](GIT_GUIDELINE.md) | Quy ước nhánh, commit message & quy trình Pull Request |
+| [MEDIPAY_ARCHITECTURE_EASY.md](MEDIPAY_ARCHITECTURE_EASY.md) | 5-minute visual overview of the architecture (Vietnamese) |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Full technical architecture reference |
+| [ARCHITECTURE_MEDIPAY_CURRENT.md](ARCHITECTURE_MEDIPAY_CURRENT.md) | Current system architecture specification |
+| [SYSTEM_ARCHITECTURE_AND_STATUS.md](SYSTEM_ARCHITECTURE_AND_STATUS.md) | Cloud environment status and key engineering fixes |
+| [docs/HUONG_DAN_THUYET_TRINH.md](docs/HUONG_DAN_THUYET_TRINH.md) | Team presentation & system walkthrough guide |
+| [docs/SERVING_CORPUS.md](docs/SERVING_CORPUS.md) | Serving corpus metrics & provincial routing behavior |
+| [docs/REDIS_SETUP.md](docs/REDIS_SETUP.md) | Upstash Redis, L2 cache & rate-limit setup guide |
+| [docs/QDRANT_SETUP.md](docs/QDRANT_SETUP.md) | Qdrant Cloud & collection alias setup guide |
+| [database/README.md](database/README.md) | Schema authority, migrations & release projection boundaries |
+| [eval/README.md](eval/README.md) | RAGAS evaluation workflow & report interpretation |
+| [GIT_GUIDELINE.md](GIT_GUIDELINE.md) | Branching, commit conventions & PR workflow |
 
 ---
 
-## Lưu ý pháp lý
+## Legal Disclaimer
 
-MediPay Agent là công cụ hỗ trợ tra cứu văn bản quy phạm pháp luật về Bảo hiểm Y tế và viện phí kèm trích dẫn nguồn đối chiếu. Nội dung phản hồi mang tính chất tham khảo dựa trên bộ dữ liệu hiện hành của hệ thống và **không thay thế** tư vấn pháp lý chính thức, quyết định giám định của cơ quan BHXH hay chỉ định chuyên môn y tế.
+MediPay Agent is a legal reference assistant designed to surface relevant Vietnam Social Health Insurance (BHYT) regulations and hospital fee documents alongside verifiable source citations. Responses are provided for informational purposes only based on the currently indexed corpus and **do not constitute** formal legal advice, official Vietnam Social Security (BHXH) claim determinations, or medical guidance.
