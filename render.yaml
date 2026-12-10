@@ -11,6 +11,8 @@ services:
     envVars:
       - key: APP_ENV
         value: production
+      - key: ALLOW_GUEST_ACCESS
+        value: "false"
       - key: APP_HOST
         value: 0.0.0.0
       - key: CORS_ORIGINS
@@ -65,6 +67,8 @@ services:
         value: "325810411037-k8dn6iejobhf3da52fbrram55ndbt0t0.apps.googleusercontent.com,419992923844-mfdcpr3l6bm4rs7bmd57m8lq7jr8lvgs.apps.googleusercontent.com"
       - key: API_KEY_HASH_PEPPER
         sync: false
+      - key: DEVELOPER_GLOBAL_DAILY_LIMIT
+        value: "500"
       - key: RATE_LIMIT_REDIS_URL
         sync: false
       - key: METRICS_TOKEN

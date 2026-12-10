@@ -79,6 +79,9 @@ async def lifespan(app: FastAPI):
     print("Shutting down...")
 
 
+settings = get_settings()
+_expose_docs = settings.app_env != "production"
+
 app = FastAPI(
     title="MediPay Agent API",
     description=(
@@ -87,14 +90,15 @@ app = FastAPI(
     ),
     version="1.0.0",
     lifespan=lifespan,
+    docs_url="/docs" if _expose_docs else None,
+    redoc_url="/redoc" if _expose_docs else None,
+    openapi_url="/openapi.json" if _expose_docs else None,
     openapi_tags=[
         {"name": "Agent", "description": "Grounded chat and agent status endpoints."},
         {"name": "Developer API", "description": "API key management and OpenAI-compatible developer endpoints."},
         {"name": "System", "description": "Application health and readiness endpoints."},
     ],
 )
-
-settings = get_settings()
 
 
 @app.middleware("http")
@@ -265,13 +269,15 @@ app.include_router(developer_router, prefix="/api/v1")
     description="Welcome endpoint with links to documentation and health status.",
 )
 async def root():
-    return {
+    payload = {
         "status": "ok",
         "message": "MediPay Agent API is online",
-        "docs": "/docs",
         "health": "/health",
         "ready": "/ready",
     }
+    if _expose_docs:
+        payload["docs"] = "/docs"
+    return payload
 
 
 @app.get(

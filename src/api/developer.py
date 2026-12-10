@@ -30,6 +30,7 @@ bearer = HTTPBearer(auto_error=False)
 MODEL = "medipay-agent"
 KEY_LIMIT = 5
 DAILY_LIMIT = 100  # Per account (UTC), including failed provider calls.
+GLOBAL_DAILY_LIMIT = 500  # System-wide daily cap (UTC) across all developer accounts.
 KEY_PATTERN = re.compile(r"(?:sk|mp)_live_[A-Za-z0-9_-]{43}\Z")
 META = "key_id, name, key_prefix, created_at, revoked_at, last_used_at, request_count"
 
@@ -321,6 +322,19 @@ def _extract_raw_key(
     return ""
 
 
+def _client_ip(request: Request | None) -> str:
+    if request is None:
+        return "unknown"
+    forwarded_for = (request.headers.get("x-forwarded-for") or "").strip()
+    if forwarded_for:
+        leftmost = forwarded_for.split(",", 1)[0].strip()
+        if leftmost:
+            return leftmost
+    if request.client is not None and request.client.host:
+        return str(request.client.host)
+    return "unknown"
+
+
 async def authenticate_key(
     credentials: HTTPAuthorizationCredentials | None,
     *,
@@ -328,11 +342,7 @@ async def authenticate_key(
     request: Request | None = None,
 ) -> str:
     """Validate an incoming developer API key (Bearer or X-API-Key) and charge daily quota."""
-    client_ip = (
-        str(request.client.host or "unknown")
-        if request is not None and request.client is not None
-        else "unknown"
-    )
+    client_ip = _client_ip(request)
     if client_ip != "unknown" and await _ip_guard.is_blocked(client_ip):
         raise HTTPException(
             status_code=429,
@@ -348,6 +358,7 @@ async def authenticate_key(
 
     settings = get_settings()
     daily_limit = getattr(settings, "developer_daily_limit", DAILY_LIMIT)
+    global_daily_limit = getattr(settings, "developer_global_daily_limit", GLOBAL_DAILY_LIMIT)
     primary_hash, legacy_hash = _lookup_hashes(raw_key)
 
     async with session_scope() as session:
@@ -367,6 +378,19 @@ async def authenticate_key(
 
         owner = str(row["owner_uid"])
         if charge:
+            if global_daily_limit > 0:
+                global_used_row = await session.execute(
+                    text(
+                        "SELECT COALESCE(SUM(requests), 0) "
+                        "FROM public.developer_api_daily_usage "
+                        "WHERE usage_day=(now() AT TIME ZONE 'UTC')::date"
+                    )
+                )
+                if int(global_used_row.scalar_one() or 0) >= global_daily_limit:
+                    raise HTTPException(
+                        429,
+                        "System daily developer quota exhausted (resets at 00:00 UTC)",
+                    )
             quota = await session.execute(
                 text(
                     "INSERT INTO public.developer_api_daily_usage(owner_uid, usage_day, requests) "

@@ -116,6 +116,7 @@ class Settings(BaseSettings):
     api_key_hash_pepper: str = ""
     developer_key_limit: int = Field(default=5, ge=1, le=50)
     developer_daily_limit: int = Field(default=100, ge=1, le=100_000)
+    developer_global_daily_limit: int = Field(default=500, ge=0, le=1_000_000)
 
     @property
     def embeddings_configured(self) -> bool:
@@ -172,9 +173,16 @@ class Settings(BaseSettings):
             required_values["OPENAI_API_KEY"] = self.openai_api_key
         missing.extend(name for name, value in required_values.items() if not str(value).strip())
         firebase_json = self.firebase_service_account_json.strip()
+        has_token_verifier = bool(
+            os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+            or os.getenv("GOOGLE_CLIENT_ID", "").strip()
+            or os.getenv("FIREBASE_PROJECT_ID", "").strip()
+        )
         if not self.allow_guest_access:
-            if not firebase_json and not os.getenv("GOOGLE_APPLICATION_CREDENTIALS"):
-                missing.append("FIREBASE_SERVICE_ACCOUNT_JSON/GOOGLE_APPLICATION_CREDENTIALS")
+            if not firebase_json and not has_token_verifier:
+                missing.append(
+                    "FIREBASE_SERVICE_ACCOUNT_JSON/GOOGLE_APPLICATION_CREDENTIALS or GOOGLE_CLIENT_ID/FIREBASE_PROJECT_ID"
+                )
             elif firebase_json:
                 try:
                     service_account = json.loads(firebase_json)

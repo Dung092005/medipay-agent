@@ -210,6 +210,7 @@ async def test_authenticate_key_supports_x_api_key_pepper_quota_and_revocation(m
             execute=AsyncMock(
                 side_effect=[
                     _ScalarResult(rows=[{"key_id": "k1", "owner_uid": "u1"}]),
+                    _ScalarResult(value=0),
                     _ScalarResult(value=1),
                     _ScalarResult(),
                 ]
@@ -238,6 +239,7 @@ async def test_authenticate_key_supports_x_api_key_pepper_quota_and_revocation(m
             execute=AsyncMock(
                 side_effect=[
                     _ScalarResult(rows=[{"key_id": "k1", "owner_uid": "u1"}]),
+                    _ScalarResult(value=0),
                     _ScalarResult(value=None),
                 ]
             ),
@@ -433,5 +435,46 @@ def test_verify_firebase_token_accepts_comma_separated_google_client_ids(monkeyp
                 HTTPAuthorizationCredentials(scheme="Bearer", credentials="bad-aud-token")
             )
         assert exc.value.status_code == 401
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_authenticate_key_enforces_global_daily_cap_and_x_forwarded_for(monkeypatch):
+    from src.api.developer import _client_ip
+    from src.config import get_settings
+
+    raw_key = generate_key()
+    monkeypatch.setenv("DEVELOPER_GLOBAL_DAILY_LIMIT", "10")
+    get_settings.cache_clear()
+    try:
+        forwarded_req = SimpleNamespace(
+            headers={"x-forwarded-for": "198.51.100.99, 10.0.0.1"},
+            client=SimpleNamespace(host="127.0.0.1"),
+        )
+        assert _client_ip(forwarded_req) == "198.51.100.99"
+
+        session_global_cap = SimpleNamespace(
+            execute=AsyncMock(
+                side_effect=[
+                    _ScalarResult(rows=[{"key_id": "k1", "owner_uid": "u1"}]),
+                    _ScalarResult(value=10),
+                ]
+            ),
+            commit=AsyncMock(),
+        )
+
+        @asynccontextmanager
+        async def scope_cap():
+            yield session_global_cap
+
+        with patch("src.api.developer.session_scope", scope_cap):
+            with pytest.raises(HTTPException) as exc:
+                await authenticate_key(
+                    HTTPAuthorizationCredentials(scheme="Bearer", credentials=raw_key),
+                    request=forwarded_req,
+                )
+        assert exc.value.status_code == 429
+        assert "System daily developer quota exhausted" in exc.value.detail
     finally:
         get_settings.cache_clear()

@@ -38,7 +38,6 @@ export default function DevelopersPage() {
 function DeveloperConsole() {
   const { user, authBypass, signInWithGoogle } = useAuth();
   const base = useMemo(() => getApiUrl(), []);
-  const docs = `${base}/docs`;
 
   const [keys, setKeys] = useState<KeyRecord[]>([]);
   const [usage, setUsage] = useState<UsageSummary>({
@@ -277,8 +276,8 @@ function DeveloperConsole() {
               hoặc ứng dụng của bạn (tương thích chuẩn OpenAI SDK &amp; REST).
             </p>
           </div>
-          <a className={styles.secondary} href={docs} target="_blank" rel="noreferrer">
-            API Reference ↗
+          <a className={styles.secondary} href="#quickstart">
+            Hướng dẫn tích hợp ↓
           </a>
         </div>
 
@@ -479,7 +478,7 @@ function DeveloperConsole() {
           ) : null}
         </section>
 
-        <section className={styles.panel}>
+        <section id="quickstart" className={styles.panel}>
           <h2>Quickstart — Tích hợp vào dự án</h2>
           <p>
             Hỗ trợ cả endpoint chuẩn OpenAI (<code>/api/v1/chat/completions</code>, model{" "}

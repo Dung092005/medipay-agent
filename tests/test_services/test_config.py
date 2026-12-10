@@ -47,3 +47,23 @@ def test_production_contract_allows_guest_mode_without_firebase(monkeypatch):
     )
 
     settings.validate_production_contract()
+
+
+def test_production_contract_allows_explicit_google_client_id_without_firebase_sa(monkeypatch):
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "325810411037-test.apps.googleusercontent.com")
+    settings = Settings(
+        app_env="production",
+        allow_guest_access=False,
+        database_url="postgresql+asyncpg://example",
+        qdrant_url="https://example.qdrant.io",
+        qdrant_api_key="test-key",
+        neo4j_uri="neo4j+s://example.databases.neo4j.io",
+        neo4j_password="test-password",
+        openai_api_key="test-key",
+        model_name="gpt-4o-mini",
+        metrics_token="test-metrics-token",
+        cors_origins="https://example.vercel.app",
+    )
+
+    settings.validate_production_contract()

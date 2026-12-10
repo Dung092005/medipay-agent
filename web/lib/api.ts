@@ -12,13 +12,33 @@ export function getApiUrl(): string {
 }
 
 const apiUrl = getApiUrl();
+const AUTH_STORAGE_KEY = "bhyt_auth_user";
+
+function readStoredIdToken(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    const raw = window.localStorage.getItem(AUTH_STORAGE_KEY);
+    if (!raw) return "";
+    const parsed = JSON.parse(raw) as { idToken?: unknown };
+    return typeof parsed?.idToken === "string" ? parsed.idToken : "";
+  } catch {
+    return "";
+  }
+}
 
 async function authorizationHeaders(forceRefresh = false): Promise<Record<string, string>> {
   if (typeof window === "undefined") return {};
-  const { auth } = await import("./firebase");
-  if (!auth) return {};
-  const token = await auth.currentUser?.getIdToken(forceRefresh);
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  try {
+    const { auth } = await import("./firebase");
+    const fbToken = await auth?.currentUser?.getIdToken(forceRefresh);
+    if (fbToken) {
+      return { Authorization: `Bearer ${fbToken}` };
+    }
+  } catch {
+    // Fall back to direct Google OAuth session token stored in localStorage.
+  }
+  const storedToken = readStoredIdToken();
+  return storedToken ? { Authorization: `Bearer ${storedToken}` } : {};
 }
 
 export type ChatCitation = {
@@ -144,6 +164,9 @@ export async function sendChatMessage(
       body: JSON.stringify({ message, conversation_id: context.conversationId ?? "", turn_id: context.turnId ?? "" }),
       signal,
     });
+    if (response.status === 401) {
+      throw new Error("Phiên đăng nhập Google đã hết hạn. Vui lòng đăng xuất và đăng nhập lại bằng Google.");
+    }
   }
 
   if (!response.ok) {
@@ -180,6 +203,9 @@ export async function sendChatMessageStream(
       body: JSON.stringify({ message, conversation_id: context.conversationId ?? "", turn_id: context.turnId ?? "" }),
       signal,
     });
+    if (response.status === 401) {
+      throw new Error("Phiên đăng nhập Google đã hết hạn. Vui lòng đăng xuất và đăng nhập lại bằng Google.");
+    }
   }
   if (!response.ok || !response.body) {
     const error = (await response.json().catch(() => null)) as ApiError | null;
