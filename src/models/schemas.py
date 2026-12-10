@@ -150,3 +150,41 @@ class ReadinessResponse(ApiModel):
     llm: bool
     embedding: bool
     details: dict[str, Any] = Field(default_factory=dict)
+
+
+class CreateApiKeyRequest(ApiModel):
+    name: str = Field(
+        ...,
+        min_length=1,
+        max_length=60,
+        description="Tên gợi nhớ cho API key (1-60 ký tự).",
+        examples=["Server production"],
+    )
+    expires_in_days: Literal[30, 90, 365] | None = Field(
+        default=None,
+        description="Số ngày hết hạn (30, 90, 365 hoặc null để không hết hạn).",
+    )
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized or len(normalized) > 60:
+            raise ValueError("name must be between 1 and 60 characters")
+        return normalized
+
+
+class ApiKeyItem(ApiModel):
+    key_id: str
+    name: str
+    key_prefix: str
+    key_last4: str
+    created_at: datetime
+    last_used_at: datetime | None = None
+    revoked_at: datetime | None = None
+    expires_at: datetime | None = None
+    status: Literal["active", "revoked", "expired"]
+
+
+class CreatedApiKey(ApiKeyItem):
+    api_key: str = Field(..., description="API key đầy đủ, chỉ hiển thị đúng một lần khi tạo.")

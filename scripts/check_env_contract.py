@@ -81,6 +81,9 @@ def main() -> int:
         origins = [item.strip() for item in _value(values, "CORS_ORIGINS").split(",") if item.strip()]
         if not origins or any(not item.startswith("https://") for item in origins) or "*" in origins:
             missing.append("CORS_ORIGINS (explicit HTTPS origins)")
+        if _value(values, "API_KEYS_ENABLED").casefold() in {"1", "true", "yes", "on"}:
+            if not _value(values, "API_KEY_HASH_PEPPER"):
+                missing.append("API_KEY_HASH_PEPPER")
 
     if missing:
         print(json.dumps({"pass": False, "mode": args.mode, "missing": sorted(set(missing))}))

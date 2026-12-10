@@ -123,7 +123,22 @@ class ConversationTurn(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class ApiKey(Base):
+    __tablename__ = "api_keys"
+
+    key_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_uid: Mapped[str] = mapped_column(ForeignKey("users.uid"))
+    name: Mapped[str] = mapped_column(String(60))
+    key_prefix: Mapped[str] = mapped_column(String(32))
+    key_last4: Mapped[str] = mapped_column(String(4))
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 __all__ = [
-    "Chunk", "Conversation", "ConversationTurn", "Dataset", "DatasetState", "ReleaseProjection",
-    "Document", "DocumentChunk", "User",
+    "ApiKey", "Chunk", "Conversation", "ConversationTurn", "Dataset", "DatasetState",
+    "ReleaseProjection", "Document", "DocumentChunk", "User",
 ]

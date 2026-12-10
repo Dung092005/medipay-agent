@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
 from src.agents.graph import get_agent
-from src.api.auth import get_current_user
+from src.api.auth import get_chat_principal, get_current_user
 from src.api.public_contract import public_citations
 from src.application.adapters import LangGraphAgentAdapter
 from src.application.answer import AnswerLegalQuestion, StreamLegalQuestion
@@ -238,14 +238,15 @@ async def _stream_agent(
                 "citations": [citation.model_dump() for citation in browser_citations],
             },
         )
-        await _persist_chat_turn(
-            owner_uid=owner_uid,
-            request=ChatRequest(message=message, conversation_id=conversation_id, turn_id=turn_id),
-            response=response.strip(),
-            citations=final.get("citations") or [],
-            claims=final.get("claims") or [],
-            request_id=request_id or "",
-        )
+        if conversation_id and turn_id:
+            await _persist_chat_turn(
+                owner_uid=owner_uid,
+                request=ChatRequest(message=message, conversation_id=conversation_id, turn_id=turn_id),
+                response=response.strip(),
+                citations=final.get("citations") or [],
+                claims=final.get("claims") or [],
+                request_id=request_id or "",
+            )
         yield _sse_event("done", {"ok": True})
     except Exception as exc:
         logger.exception("Agent stream failure")
@@ -277,15 +278,18 @@ async def _stream_agent(
 async def chat(
     request: ChatRequest,
     http_request: Request,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(get_chat_principal),
 ) -> ChatResponse:
+    is_api_key = user.get("auth_method") == "api_key"
+    conversation_id = "" if is_api_key else request.conversation_id
+    turn_id = "" if is_api_key else request.turn_id
     result = await run_agent(
         request.message,
         feature="chat",
         request_id=getattr(http_request.state, "request_id", None),
-        conversation_id=request.conversation_id,
-        turn_id=request.turn_id,
-        owner_uid=str(user.get("uid") or ""),
+        conversation_id=conversation_id,
+        turn_id=turn_id,
+        owner_uid="" if is_api_key else str(user.get("uid") or ""),
     )
     response = result.get("response")
     if not isinstance(response, str) or not response.strip():
@@ -299,14 +303,15 @@ async def chat(
         claim for claim in result.get("claims", []) if isinstance(claim, dict)
     ]
     citations = public_citations(internal_citations)
-    await _persist_chat_turn(
-        owner_uid=str(user.get("uid") or ""),
-        request=request,
-        response=response.strip(),
-        citations=internal_citations,
-        claims=internal_claims,
-        request_id=getattr(http_request.state, "request_id", "") or "",
-    )
+    if not is_api_key:
+        await _persist_chat_turn(
+            owner_uid=str(user.get("uid") or ""),
+            request=request,
+            response=response.strip(),
+            citations=internal_citations,
+            claims=internal_claims,
+            request_id=getattr(http_request.state, "request_id", "") or "",
+        )
     return ChatResponse(response=response.strip(), citations=citations)
 
 
@@ -319,15 +324,16 @@ async def chat(
 async def chat_stream(
     request: ChatRequest,
     http_request: Request,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(get_chat_principal),
 ) -> StreamingResponse:
+    is_api_key = user.get("auth_method") == "api_key"
     return StreamingResponse(
         _stream_agent(
             request.message,
             request_id=getattr(http_request.state, "request_id", None),
-            conversation_id=request.conversation_id,
-            turn_id=request.turn_id,
-            owner_uid=str(user.get("uid") or ""),
+            conversation_id="" if is_api_key else request.conversation_id,
+            turn_id="" if is_api_key else request.turn_id,
+            owner_uid="" if is_api_key else str(user.get("uid") or ""),
             http_request=http_request,
         ),
         media_type="text/event-stream",

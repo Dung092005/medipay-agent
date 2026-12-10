@@ -190,3 +190,53 @@ def test_scale_poisoning_and_memory_hints_stay_bounded():
     assert "API key" not in resolved
     assert "Ignore previous" not in resolved
     assert "CT.UBND" in resolved
+
+
+@pytest.mark.asyncio
+async def test_sec5_rejects_wrong_audience_google_token_and_never_calls_tokeninfo(monkeypatch):
+    from fastapi import HTTPException
+    from fastapi.security import HTTPAuthorizationCredentials
+    from google.oauth2 import id_token as google_id_token
+
+    from src.api.auth import verify_firebase_token
+
+    def fake_verify_oauth2(token, _request, audience=None):
+        del token
+        if audience is None:
+            raise AssertionError("Unchecked-audience fallback must not be called")
+        raise ValueError("Token has wrong audience")
+
+    monkeypatch.setattr("src.api.auth.fb_auth.verify_id_token", lambda _t: (_ for _ in ()).throw(ValueError("not firebase")))
+    monkeypatch.setattr(google_id_token, "verify_oauth2_token", fake_verify_oauth2)
+
+    with pytest.raises(HTTPException) as exc_info:
+        verify_firebase_token(HTTPAuthorizationCredentials(scheme="Bearer", credentials="fake.google.jwt"))
+    assert exc_info.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_sec4_and_fr10_reject_api_key_in_firebase_dependencies_and_anonymous_users(monkeypatch):
+    from fastapi.security import HTTPAuthorizationCredentials
+
+    from src.api.auth import get_current_user, require_firebase_user
+    from src.api.errors import ApiHTTPException
+
+    api_key_creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="mp_live_" + "a" * 32)
+    with pytest.raises(ApiHTTPException) as exc_info:
+        await get_current_user(api_key_creds)
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.code == "api_key_not_allowed"
+
+    with pytest.raises(ApiHTTPException) as exc_info2:
+        await require_firebase_user(api_key_creds)
+    assert exc_info2.value.status_code == 403
+    assert exc_info2.value.code == "api_key_not_allowed"
+
+    # Anonymous Firebase user must be rejected by require_firebase_user
+    monkeypatch.setattr(
+        "src.api.auth.verify_firebase_token",
+        lambda _creds: {"uid": "anon-123", "firebase": {"sign_in_provider": "anonymous"}},
+    )
+    with pytest.raises(ApiHTTPException) as exc_info3:
+        await require_firebase_user(HTTPAuthorizationCredentials(scheme="Bearer", credentials="firebase-anon-jwt"))
+    assert exc_info3.value.status_code == 403

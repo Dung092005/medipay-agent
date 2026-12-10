@@ -1,6 +1,6 @@
 const DEFAULT_PROD_API = "https://medipay-api-1u5t.onrender.com";
 
-function getApiUrl(): string {
+export function getApiUrl(): string {
   if (typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
     const envUrl = process.env.NEXT_PUBLIC_API_URL;
     if (envUrl && !envUrl.includes("localhost") && !envUrl.includes("127.0.0.1")) {
@@ -16,9 +16,24 @@ const apiUrl = getApiUrl();
 async function authorizationHeaders(forceRefresh = false): Promise<Record<string, string>> {
   if (typeof window === "undefined") return {};
   const { auth } = await import("./firebase");
-  if (!auth) return {};
-  const token = await auth.currentUser?.getIdToken(forceRefresh);
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  if (auth?.currentUser) {
+    const token = await auth.currentUser.getIdToken(forceRefresh);
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  }
+  if (!forceRefresh) {
+    try {
+      const cached = localStorage.getItem("bhyt_auth_user");
+      if (cached) {
+        const parsed = JSON.parse(cached) as { idToken?: string };
+        if (parsed?.idToken) {
+          return { Authorization: `Bearer ${parsed.idToken}` };
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return {};
 }
 
 export type ChatCitation = {
@@ -69,6 +84,26 @@ export type ReviewQueueItem = {
   updated_at: string;
   decided_at: string | null;
   audit: Array<Record<string, unknown>>;
+};
+
+export type ApiKeyStatus = "active" | "revoked" | "expired";
+
+export type ApiKeyExpiryDays = 30 | 90 | 365 | null;
+
+export type ApiKeyItem = {
+  key_id: string;
+  name: string;
+  key_prefix: string;
+  key_last4: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  expires_at: string | null;
+  status: ApiKeyStatus;
+};
+
+export type CreatedApiKey = ApiKeyItem & {
+  api_key: string;
 };
 
 export type ChatStreamEvent =
@@ -122,6 +157,37 @@ export async function decideAdminReview(reviewId: string, status: "accepted" | "
     throw new Error(error?.message ?? "Không thể cập nhật bản kiểm duyệt");
   }
   return (await response.json()) as ReviewQueueItem;
+}
+
+export async function listApiKeys(): Promise<ApiKeyItem[]> {
+  const response = await adminRequest("/api/v1/auth/api-keys");
+  if (!response.ok) {
+    const error = (await response.json().catch(() => null)) as ApiError | null;
+    throw new Error(error?.message ?? "Không thể tải danh sách API key");
+  }
+  return (await response.json()) as ApiKeyItem[];
+}
+
+export async function createApiKey(name: string, expiresInDays: ApiKeyExpiryDays = null): Promise<CreatedApiKey> {
+  const response = await adminRequest("/api/v1/auth/api-keys", {
+    method: "POST",
+    body: JSON.stringify({ name, expires_in_days: expiresInDays }),
+  });
+  if (!response.ok) {
+    const error = (await response.json().catch(() => null)) as ApiError | null;
+    throw new Error(error?.message ?? "Không thể tạo API key");
+  }
+  return (await response.json()) as CreatedApiKey;
+}
+
+export async function revokeApiKey(keyId: string): Promise<void> {
+  const response = await adminRequest(`/api/v1/auth/api-keys/${encodeURIComponent(keyId)}`, {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    const error = (await response.json().catch(() => null)) as ApiError | null;
+    throw new Error(error?.message ?? "Không thể thu hồi API key");
+  }
 }
 
 export async function sendChatMessage(

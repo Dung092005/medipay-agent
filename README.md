@@ -275,12 +275,12 @@ Interactive OpenAPI documentation is served at `/docs` when the backend is runni
 
 | Method | Endpoint | Auth | Description |
 | :--- | :--- | :---: | :--- |
-| `POST` | `/api/v1/chat` | Bearer Token | Synchronous grounded answer with sanitized public `citations` |
-| `POST` | `/api/v1/chat/stream` | Bearer Token | Streams progress via Server-Sent Events (`status` → `final` → `done`) |
-| `POST` | `/api/v1/analyze` | Bearer Token | Compatibility endpoint for single-turn legal analysis |
+| `POST` | `/api/v1/chat` | Firebase Token or API Key | Synchronous grounded answer with sanitized public `citations` |
+| `POST` | `/api/v1/chat/stream` | Firebase Token or API Key | Streams progress via Server-Sent Events (`status` → `final` → `done`) |
+| `POST` | `/api/v1/analyze` | Firebase Token | Compatibility endpoint for single-turn legal analysis |
 | `GET` | `/api/v1/status` | Public | Returns LangGraph GraphRAG agent availability |
 
-### Auth, Conversations & Admin Review Queue
+### Auth, Conversations, API Keys & Admin Review Queue
 
 | Method | Endpoint | Role | Description |
 | :--- | :--- | :---: | :--- |
@@ -289,9 +289,46 @@ Interactive OpenAPI documentation is served at `/docs` when the backend is runni
 | `GET` | `/api/v1/auth/conversations` | User | List recent conversations owned by the authenticated user |
 | `GET` | `/api/v1/auth/conversations/{conversation_id}/turns` | User | Retrieve turn history for a conversation |
 | `DELETE` | `/api/v1/auth/conversations/{conversation_id}` | User | Delete an owned conversation |
+| `POST` | `/api/v1/auth/api-keys` | User (Firebase) | Create a MediPay API key (returns full secret once) |
+| `GET` | `/api/v1/auth/api-keys` | User (Firebase) | List the authenticated user's API keys (masked) |
+| `DELETE` | `/api/v1/auth/api-keys/{key_id}` | User (Firebase) | Permanently revoke an owned API key |
 | `GET` | `/api/v1/auth/admin/reviews` | Admin | List review queue items filtered by `status` and `domain` |
 | `GET` | `/api/v1/auth/admin/reviews/{review_id}` | Admin | Fetch a review item along with its `review_audit_events` |
 | `PATCH` | `/api/v1/auth/admin/reviews/{review_id}` | Admin | Accept or reject a review item and record an audit event |
+
+### Using API Keys (Dùng API key)
+
+Authenticated users with a verified email can create MediPay API keys (`mp_live_...`) in the **API** tab of `/chat`.
+
+- **Allowed endpoints:** Only `POST /api/v1/chat` and `POST /api/v1/chat/stream`. Requests using an API key to `/api/v1/analyze` or `/api/v1/auth/*` are rejected with `403 api_key_not_allowed`, and API key chat calls do not write to web conversation history.
+- **Account-level limits:** Rate limits (`20 req/min` default) and daily cost quotas (`30,000 units/day` default) are pooled across all keys belonging to the same user account.
+- **Security (SEC-8 & SEC-12):** Never embed API keys in public frontend code or mobile apps — CORS only allows whitelisted web origins, so call the API from your backend/server scripts. API keys do not expire by default; rotate keys periodically and revoke unused keys immediately.
+
+```bash
+# Call /api/v1/chat with a MediPay API key
+curl -X POST http://localhost:8000/api/v1/chat \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <MEDIPAY_API_KEY>" \
+  -d '{
+    "message": "Mức hưởng BHYT khi khám chữa bệnh trái tuyến tại bệnh viện tuyến tỉnh được quy định như thế nào?"
+  }'
+```
+
+```python
+import os
+import httpx
+
+resp = httpx.post(
+    "http://localhost:8000/api/v1/chat",
+    headers={"Authorization": f"Bearer {os.environ['MEDIPAY_API_KEY']}"},
+    json={"message": "Quyền lợi BHYT 5 năm liên tục được tính như thế nào?"},
+    timeout=60.0,
+)
+resp.raise_for_status()
+print(resp.json())
+```
+
+For streaming progress events (`status` → `final` → `done`), send the same request body and `Authorization` header to `POST /api/v1/chat/stream`.
 
 ### Quick API Example
 

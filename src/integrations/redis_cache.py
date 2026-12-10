@@ -64,6 +64,15 @@ class RedisCacheStore:
             logger.warning("Redis cache write failed for namespace=%s", namespace, exc_info=True)
             return False
 
+    async def delete(self, namespace: str, raw_key: str) -> bool:
+        key = self._make_key(namespace, raw_key)
+        try:
+            await self._client.delete(key)
+            return True
+        except Exception:
+            logger.warning("Redis cache delete failed for namespace=%s", namespace, exc_info=True)
+            return False
+
     async def ping(self) -> bool:
         try:
             return bool(await self._client.ping())

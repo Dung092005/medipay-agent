@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-SECRET_PATTERN = re.compile(r"(?i)(?:BEGIN PRIVATE KEY|sk-[a-z0-9]{16,})")
+SECRET_PATTERN = re.compile(r"(?i)(?:BEGIN PRIVATE KEY|sk-[a-z0-9]{16,}|mp_live_[a-z0-9_-]{20,})")
 FORBIDDEN_CONTEXT = ("outsource", "data/clean", "database/backups", "eval/results", ".env")
 
 

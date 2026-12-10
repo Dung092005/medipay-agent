@@ -13,6 +13,7 @@ export type UserRole = "admin" | "user";
 export type AuthUser = {
   uid: string;
   email: string;
+  emailVerified?: boolean;
   displayName: string;
   photoURL: string | null;
   role: UserRole;
@@ -46,6 +47,7 @@ const LOCAL_STORAGE_KEY = "bhyt_auth_user";
 const LOCAL_GUEST: AuthUser = {
   uid: "dev-anonymous",
   email: "dev@localhost",
+  emailVerified: false,
   displayName: "Khách trải nghiệm",
   photoURL: null,
   role: "user",
@@ -90,6 +92,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const authUser: AuthUser = {
             uid: firebaseUser.uid,
             email: firebaseUser.email || "",
+            emailVerified: Boolean(firebaseUser.emailVerified),
             displayName: firebaseUser.displayName || "Người dùng",
             photoURL: firebaseUser.photoURL,
             role,
@@ -192,6 +195,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const authUser: AuthUser = {
           uid: fbUser.uid,
           email: fbUser.email || "",
+          emailVerified: Boolean(fbUser.emailVerified),
           displayName: fbUser.displayName || "Người dùng",
           photoURL: fbUser.photoURL,
           role,
@@ -283,6 +287,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const authUser: AuthUser = {
           uid: profile.sub || profile.id || `google-${Date.now()}`,
           email: profile.email || "user@google.com",
+          emailVerified: Boolean(profile.email_verified),
           displayName: profile.name || profile.given_name || "Người dùng Google",
           photoURL: profile.picture || null,
           role: "user",

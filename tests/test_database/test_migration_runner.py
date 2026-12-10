@@ -24,3 +24,19 @@ def test_migration_sql_removes_nested_transaction_wrappers(tmp_path: Path):
 def test_sync_database_url():
     assert sync_database_url("postgresql+asyncpg://user:pass@host/db") == "postgresql://user:pass@host/db"
     assert sync_database_url("postgresql://user:pass@host/db") == "postgresql://user:pass@host/db"
+
+
+def test_api_keys_migration_and_schema_parity():
+    migrations_dir = Path(__file__).resolve().parents[2] / "database" / "postgres" / "migrations"
+    schema_path = migrations_dir.parent / "schema.sql"
+    versions = [item.version for item in migration_files(migrations_dir)]
+    assert "20260835_api_keys" in versions
+    assert (migrations_dir / "20260835_api_keys.rollback.sql").is_file()
+
+    up_sql = (migrations_dir / "20260835_api_keys.sql").read_text(encoding="utf-8")
+    down_sql = (migrations_dir / "20260835_api_keys.rollback.sql").read_text(encoding="utf-8")
+    schema_sql = schema_path.read_text(encoding="utf-8")
+    assert "public.api_keys" in up_sql
+    assert "auth.firebase_uid()" in up_sql
+    assert "DROP TABLE IF EXISTS public.api_keys" in down_sql
+    assert "create table if not exists public.api_keys" in schema_sql

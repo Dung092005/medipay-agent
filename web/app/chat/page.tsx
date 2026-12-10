@@ -8,10 +8,11 @@ import gsap from "gsap";
 
 import { ChatCitation, sendChatMessageStream } from "../../lib/api";
 import { useAuth } from "../../lib/auth-context";
+import { ApiKeysPanel } from "../../components/api-keys-panel";
 import { AuthRoute } from "../../components/auth-route";
 
 type ChatMessage = { role: "user" | "assistant"; content: string; id: string; citations?: ChatCitation[] };
-type IconName = "arrow" | "book" | "chat" | "check" | "chevron" | "close" | "document" | "help" | "history" | "home" | "logout" | "menu" | "new" | "review" | "search" | "shield" | "sidebar" | "spark" | "user";
+type IconName = "arrow" | "book" | "chat" | "check" | "chevron" | "close" | "document" | "help" | "history" | "home" | "key" | "logout" | "menu" | "new" | "review" | "search" | "shield" | "sidebar" | "spark" | "user";
 
 const topicCards = [
   {
@@ -73,7 +74,8 @@ function formatInlineMarkdown(value: string) {
 }
 
 export default function HomePage() {
-  const { user, signOut } = useAuth();
+  const { user, signOut, authBypass } = useAuth();
+  const [view, setView] = useState<"chat" | "api">("chat");
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [recentQuestions, setRecentQuestions] = useState<string[]>([]);
@@ -118,12 +120,14 @@ export default function HomePage() {
     setExpandedCitationIds([]);
     setEvidenceOpen(false);
     setMobileMenuOpen(false);
+    setView("chat");
   }
 
   function openSources() {
     const sourceMessage = activeMessage ?? [...messages].reverse().find((message) => message.role === "assistant" && message.citations?.length);
     if (sourceMessage) setActiveMessageId(sourceMessage.id);
     setExpandedCitationIds([]);
+    setView("chat");
     setEvidenceOpen(true);
   }
 
@@ -168,6 +172,7 @@ export default function HomePage() {
   }, [evidenceOpen]);
 
   function chooseTopic(value: string) {
+    setView("chat");
     setQuestion(value);
     setMobileMenuOpen(false);
     window.setTimeout(() => inputRef.current?.focus(), 40);
@@ -246,10 +251,11 @@ export default function HomePage() {
 
       <aside className="bhyt-app-rail" aria-label="Điều hướng ứng dụng">
         <nav>
-          <a className="bhyt-rail-item is-active" href="#main-chat" aria-label="Trang chính" title="Trang chính"><Icon name="home" /></a>
-          <button className="bhyt-rail-item" type="button" aria-label="Chủ đề BHYT" title="Chủ đề BHYT" onClick={() => document.getElementById("bhyt-sidebar-topics")?.scrollIntoView({ behavior: "smooth" })}><Icon name="book" /></button>
-          <button className="bhyt-rail-item" type="button" aria-label="Tra cứu gần đây" title="Tra cứu gần đây" onClick={() => document.getElementById("bhyt-sidebar-recents")?.scrollIntoView({ behavior: "smooth" })}><Icon name="history" /></button>
-          <button className="bhyt-rail-item" type="button" aria-label="Trợ giúp" title="Trợ giúp" onClick={() => inputRef.current?.focus()}><Icon name="help" /></button>
+          <a className={`bhyt-rail-item${view === "chat" ? " is-active" : ""}`} href="#main-chat" aria-label="Trang chính" title="Trang chính" onClick={() => setView("chat")}><Icon name="home" /></a>
+          <button className="bhyt-rail-item" type="button" aria-label="Chủ đề BHYT" title="Chủ đề BHYT" onClick={() => { setView("chat"); document.getElementById("bhyt-sidebar-topics")?.scrollIntoView({ behavior: "smooth" }); }}><Icon name="book" /></button>
+          <button className="bhyt-rail-item" type="button" aria-label="Tra cứu gần đây" title="Tra cứu gần đây" onClick={() => { setView("chat"); document.getElementById("bhyt-sidebar-recents")?.scrollIntoView({ behavior: "smooth" }); }}><Icon name="history" /></button>
+          <button className={`bhyt-rail-item${view === "api" ? " is-active" : ""}`} type="button" aria-label="API Key" title="API Key" aria-pressed={view === "api"} onClick={() => { setEvidenceOpen(false); setView("api"); }}><Icon name="key" /></button>
+          <button className="bhyt-rail-item" type="button" aria-label="Trợ giúp" title="Trợ giúp" onClick={() => { setView("chat"); window.setTimeout(() => inputRef.current?.focus(), 0); }}><Icon name="help" /></button>
         </nav>
         <div className="bhyt-rail-account">
           <button
@@ -338,39 +344,48 @@ export default function HomePage() {
       <section className="bhyt-workspace" id="main-chat">
         <header className="bhyt-chat-header">
           <div className="bhyt-mode-tabs" role="group" aria-label="Chế độ xem">
-            <button className={!evidenceOpen ? "is-active" : ""} type="button" aria-pressed={!evidenceOpen} onClick={() => setEvidenceOpen(false)}>Chat</button>
-            <button className={evidenceOpen ? "is-active" : ""} type="button" aria-pressed={evidenceOpen} onClick={openSources}>Nguồn</button>
+            <button className={view === "chat" && !evidenceOpen ? "is-active" : ""} type="button" aria-pressed={view === "chat" && !evidenceOpen} onClick={() => { setView("chat"); setEvidenceOpen(false); }}>Chat</button>
+            <button className={view === "chat" && evidenceOpen ? "is-active" : ""} type="button" aria-pressed={view === "chat" && evidenceOpen} onClick={openSources}>Nguồn</button>
+            <button className={view === "api" ? "is-active" : ""} type="button" aria-pressed={view === "api"} onClick={() => { setEvidenceOpen(false); setView("api"); }}>API</button>
           </div>
         </header>
 
-        <div className="bhyt-chat-viewport" ref={streamRef} aria-live="polite">
-          {messages.length || loading ? (
-            <div className="bhyt-message-stream">
-              {messages.map((message) => message.role === "user" ? (
-                <div className="bhyt-message-row is-user" key={message.id}>
-                  <div className="bhyt-user-bubble">{message.content}</div>
+        {view === "api" ? (
+          <div className="bhyt-chat-viewport">
+            <ApiKeysPanel user={user} authBypass={authBypass} />
+          </div>
+        ) : (
+          <>
+            <div className="bhyt-chat-viewport" ref={streamRef} aria-live="polite">
+              {messages.length || loading ? (
+                <div className="bhyt-message-stream">
+                  {messages.map((message) => message.role === "user" ? (
+                    <div className="bhyt-message-row is-user" key={message.id}>
+                      <div className="bhyt-user-bubble">{message.content}</div>
+                    </div>
+                  ) : (
+                    <AssistantMessage key={message.id} message={message} evidenceDrawerOpen={evidenceOpen && activeMessageId === message.id} onEvidenceToggle={toggleEvidenceDrawer} />
+                  ))}
+                  {loading ? <LoadingMessage stage={streamStage} onCancel={cancelRequest} /> : null}
+                  {error ? <div className="bhyt-error" role="alert">{error}</div> : null}
+                  {!loading && messages.some((message) => message.role === "assistant") ? (
+                    <section className="bhyt-follow-up" aria-labelledby="follow-up-title">
+                      <div><p>Tiếp tục tìm hiểu</p><h3 id="follow-up-title">Một số câu hỏi liên quan</h3></div>
+                      <div>{topicCards.slice(0, 3).map((item) => <button key={item.title} type="button" onClick={() => chooseTopic(item.question)}>{item.title}<Icon name="arrow" /></button>)}</div>
+                    </section>
+                  ) : null}
                 </div>
-              ) : (
-                <AssistantMessage key={message.id} message={message} evidenceDrawerOpen={evidenceOpen && activeMessageId === message.id} onEvidenceToggle={toggleEvidenceDrawer} />
-              ))}
-              {loading ? <LoadingMessage stage={streamStage} onCancel={cancelRequest} /> : null}
-              {error ? <div className="bhyt-error" role="alert">{error}</div> : null}
-              {!loading && messages.some((message) => message.role === "assistant") ? (
-                <section className="bhyt-follow-up" aria-labelledby="follow-up-title">
-                  <div><p>Tiếp tục tìm hiểu</p><h3 id="follow-up-title">Một số câu hỏi liên quan</h3></div>
-                  <div>{topicCards.slice(0, 3).map((item) => <button key={item.title} type="button" onClick={() => chooseTopic(item.question)}>{item.title}<Icon name="arrow" /></button>)}</div>
-                </section>
-              ) : null}
+              ) : <div className="bhyt-empty-state"><h1>Bạn muốn tra cứu điều gì?</h1></div>}
             </div>
-          ) : <div className="bhyt-empty-state"><h1>Bạn muốn tra cứu điều gì?</h1></div>}
-        </div>
 
-        <form className="bhyt-composer" onSubmit={submitQuestion}>
-          <Icon name="search" />
-          <input ref={inputRef} aria-label="Nhập câu hỏi về bảo hiểm y tế" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Hỏi về quyền lợi, mức đóng hoặc thủ tục BHYT..." disabled={loading} />
-          <span className="bhyt-composer-hint">Enter</span>
-          <button type={loading ? "button" : "submit"} aria-label={loading ? "Hủy tra cứu" : "Gửi câu hỏi"} onClick={loading ? cancelRequest : undefined} disabled={!loading && !question.trim()}>{loading ? "Hủy" : "Gửi câu hỏi"}<Icon name={loading ? "close" : "arrow"} /></button>
-        </form>
+            <form className="bhyt-composer" onSubmit={submitQuestion}>
+              <Icon name="search" />
+              <input ref={inputRef} aria-label="Nhập câu hỏi về bảo hiểm y tế" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Hỏi về quyền lợi, mức đóng hoặc thủ tục BHYT..." disabled={loading} />
+              <span className="bhyt-composer-hint">Enter</span>
+              <button type={loading ? "button" : "submit"} aria-label={loading ? "Hủy tra cứu" : "Gửi câu hỏi"} onClick={loading ? cancelRequest : undefined} disabled={!loading && !question.trim()}>{loading ? "Hủy" : "Gửi câu hỏi"}<Icon name={loading ? "close" : "arrow"} /></button>
+            </form>
+          </>
+        )}
       </section>
 
       <button className={`bhyt-drawer-backdrop${evidenceOpen ? " is-visible" : ""}`} type="button" aria-label="Đóng nguồn trích dẫn" tabIndex={evidenceOpen ? 0 : -1} onClick={() => setEvidenceOpen(false)} />
@@ -470,6 +485,7 @@ function Icon({ name }: { name: IconName }) {
     help: <><circle cx="12" cy="12" r="9"/><path d="M9.7 9a2.5 2.5 0 1 1 3.4 2.3c-.8.4-1.1.9-1.1 1.7M12 17h.01"/></>,
     history: <><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></>,
     home: <><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></>,
+    key: <><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></>,
     logout: <><path d="M10 5H5v14h5M14 8l4 4-4 4M8 12h10"/></>,
     menu: <><path d="M4 7h16M4 12h16M4 17h16"/></>,
     new: <><path d="M12 5v14M5 12h14"/></>,
