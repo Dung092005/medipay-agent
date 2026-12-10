@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from src.api.auth_routes import router as auth_router
+from src.api.developer import router as developer_router
 from src.api.limits import (
     CostQuota,
     InMemoryCostQuota,
@@ -33,6 +34,15 @@ from src.services.metrics import metrics
 logger = logging.getLogger(__name__)
 _rate_limiter: RateLimiter | None = None
 _cost_quota: CostQuota | None = None
+_GUARDED_POST_PATHS = frozenset(
+    {
+        "/api/v1/chat",
+        "/api/v1/chat/stream",
+        "/api/v1/analyze",
+        "/api/v1/developer/chat",
+        "/api/v1/chat/completions",
+    }
+)
 
 
 class _BodyLimitExceededError(Exception):
@@ -79,6 +89,7 @@ app = FastAPI(
     lifespan=lifespan,
     openapi_tags=[
         {"name": "Agent", "description": "Grounded chat and agent status endpoints."},
+        {"name": "Developer API", "description": "API key management and OpenAI-compatible developer endpoints."},
         {"name": "System", "description": "Application health and readiness endpoints."},
     ],
 )
@@ -94,9 +105,7 @@ async def request_id_middleware(request: Request, call_next):
     request.state.request_id = request_id
     started = time.perf_counter()
     try:
-        if request.method == "POST" and request.url.path in {
-            "/api/v1/chat", "/api/v1/chat/stream", "/api/v1/analyze"
-        }:
+        if request.method == "POST" and request.url.path in _GUARDED_POST_PATHS:
             settings = get_settings()
             content_length = request.headers.get("content-length")
             if content_length:
@@ -108,25 +117,22 @@ async def request_id_middleware(request: Request, call_next):
                     response = _error_response(request, 413, "request_too_large", "Request body is too large")
                     response.headers["X-Request-ID"] = request_id
                     return response
-            if request.method == "POST" and request.url.path in {
-                "/api/v1/chat", "/api/v1/chat/stream", "/api/v1/analyze"
-            }:
-                # Content-Length is optional for chunked uploads. Wrap ASGI
-                # receive so the limit is enforced before Pydantic buffers the
-                # complete request body.
-                original_receive = request._receive
-                received_bytes = 0
+            # Content-Length is optional for chunked uploads. Wrap ASGI
+            # receive so the limit is enforced before Pydantic buffers the
+            # complete request body.
+            original_receive = request._receive
+            received_bytes = 0
 
-                async def limited_receive():
-                    nonlocal received_bytes
-                    message = await original_receive()
-                    if message.get("type") == "http.request":
-                        received_bytes += len(message.get("body", b""))
-                        if received_bytes > settings.max_request_body_bytes:
-                            raise _BodyLimitExceededError
-                    return message
+            async def limited_receive():
+                nonlocal received_bytes
+                message = await original_receive()
+                if message.get("type") == "http.request":
+                    received_bytes += len(message.get("body", b""))
+                    if received_bytes > settings.max_request_body_bytes:
+                        raise _BodyLimitExceededError
+                return message
 
-                request._receive = limited_receive
+            request._receive = limited_receive
             identity = request.headers.get("authorization", "")
             if not identity:
                 identity = request.client.host if request.client else "unknown"
@@ -231,6 +237,10 @@ async def http_error_handler(request: Request, error: HTTPException):
     code = {
         401: "unauthorized",
         403: "forbidden",
+        404: "not_found",
+        409: "conflict",
+        422: "invalid_request",
+        429: "rate_limited",
         502: "provider_unavailable",
         503: "dependency_unavailable",
     }.get(error.status_code, "internal_error")
@@ -245,6 +255,7 @@ async def unexpected_error_handler(request: Request, error: Exception):
 
 app.include_router(router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
+app.include_router(developer_router, prefix="/api/v1")
 
 
 @app.get(

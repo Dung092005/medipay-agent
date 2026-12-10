@@ -1,6 +1,6 @@
 const DEFAULT_PROD_API = "https://medipay-api-1u5t.onrender.com";
 
-function getApiUrl(): string {
+export function getApiUrl(): string {
   if (typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
     const envUrl = process.env.NEXT_PUBLIC_API_URL;
     if (envUrl && !envUrl.includes("localhost") && !envUrl.includes("127.0.0.1")) {

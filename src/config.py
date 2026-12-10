@@ -107,6 +107,7 @@ class Settings(BaseSettings):
     firebase_service_account_json: str = ""
     # Audience for the web client's direct Google sign-in fallback.
     google_client_id: str = "419992923844-mfdcpr3l6bm4rs7bmd57m8lq7jr8lvgs.apps.googleusercontent.com"
+    developer_key_encryption_secret: str = ""
 
     @property
     def embeddings_configured(self) -> bool:
