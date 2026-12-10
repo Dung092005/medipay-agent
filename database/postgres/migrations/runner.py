@@ -40,7 +40,8 @@ def migration_files(directory: Path) -> list[Migration]:
 
 def sync_database_url(value: str) -> str:
     """Convert SQLAlchemy's asyncpg URL to a psycopg-compatible URL."""
-    return re.sub(r"^postgresql\+asyncpg://", "postgresql://", value.strip())
+    url = re.sub(r"^postgresql\+asyncpg://", "postgresql://", value.strip())
+    return re.sub(r"([?&])ssl=require\b", r"\1sslmode=require", url)
 
 
 def migration_sql(path: Path) -> str:

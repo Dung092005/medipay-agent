@@ -24,3 +24,7 @@ def test_migration_sql_removes_nested_transaction_wrappers(tmp_path: Path):
 def test_sync_database_url():
     assert sync_database_url("postgresql+asyncpg://user:pass@host/db") == "postgresql://user:pass@host/db"
     assert sync_database_url("postgresql://user:pass@host/db") == "postgresql://user:pass@host/db"
+    assert (
+        sync_database_url("postgresql+asyncpg://user:pass@host/db?ssl=require")
+        == "postgresql://user:pass@host/db?sslmode=require"
+    )

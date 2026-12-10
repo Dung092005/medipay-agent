@@ -103,10 +103,16 @@ class Settings(BaseSettings):
     langfuse_host: str = ""
     langfuse_base_url: str = ""
 
-    # Firebase Admin SDK
+    # Firebase Admin SDK & token verification
     firebase_service_account_json: str = ""
+    firebase_project_id: str = "ai-thuc-chien-880e1"
     # Audience for the web client's direct Google sign-in fallback.
     google_client_id: str = "419992923844-mfdcpr3l6bm4rs7bmd57m8lq7jr8lvgs.apps.googleusercontent.com"
+
+    # Developer API keys (OpenAI/Gemini-style programmatic access)
+    api_key_hash_pepper: str = ""
+    developer_key_limit: int = Field(default=5, ge=1, le=50)
+    developer_daily_limit: int = Field(default=100, ge=1, le=100_000)
 
     @property
     def embeddings_configured(self) -> bool:

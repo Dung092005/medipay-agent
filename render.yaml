@@ -59,6 +59,12 @@ services:
         value: "45"
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
+      - key: FIREBASE_PROJECT_ID
+        value: "ai-thuc-chien-880e1"
+      - key: GOOGLE_CLIENT_ID
+        value: "419992923844-mfdcpr3l6bm4rs7bmd57m8lq7jr8lvgs.apps.googleusercontent.com"
+      - key: API_KEY_HASH_PEPPER
+        sync: false
       - key: RATE_LIMIT_REDIS_URL
         sync: false
       - key: METRICS_TOKEN

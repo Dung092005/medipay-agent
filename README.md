@@ -36,8 +36,8 @@
   Two-tier caching (**L1 in-memory** + **L2 Redis** via [redis_cache.py](src/integrations/redis_cache.py)) for query `embedding` vectors, release-scoped `RetrievalBundle` payloads, and `low-risk` answers (excluding `temporal`, `relational`, and evidence-verification intents). Pairs with Lua-backed `RedisRateLimiter` (sliding window) and `RedisCostQuota` (atomic counter) in [limits.py](src/api/limits.py), automatically falling back to `InMemoryRateLimiter` / `InMemoryCostQuota` if Redis is unavailable.
 - **Resilience & Zero-Downtime Release Cutover:**
   Built-in `AsyncCircuitBreaker`, singleflight `asyncio.Lock` deduplication for concurrent embedding calls, streaming chunked-body size enforcement (`MAX_REQUEST_BODY_BYTES`), and atomic zero-downtime data cutovers via Qdrant alias `medical_legal_active` and PostgreSQL `ops.active_release`.
-- **Web Application & Admin Review Queue:**
-  Built with **Next.js 16 + React 19**, featuring a static landing page ([web/app/route.ts](web/app/route.ts) → [web/public/landing.html](web/public/landing.html)), step-by-step SSE chat progress (`started` → `retrieve_vectors` → `assemble_context` → `verify_evidence` → `generate` → `guardrail`), per-user conversation history (Firebase Auth / Google OAuth), and an Admin Review Queue (`/admin/review`) with audit trails.
+- **Web Application, Developer Portal & Admin Review Queue:**
+  Built with **Next.js 16 + React 19**, featuring a static landing page ([web/app/route.ts](web/app/route.ts) → [web/public/landing.html](web/public/landing.html)), step-by-step SSE chat progress (`started` → `retrieve_vectors` → `assemble_context` → `verify_evidence` → `generate` → `guardrail`), per-user conversation history (Firebase Auth / Google OAuth), a self-service **Developer API Portal (`/developers`)** for issuing one-time `sk_live_...` keys (HMAC-SHA256 peppered hashing, per-account UTC daily quota, interactive playground, and OpenAI SDK quickstart snippets), and an Admin Review Queue (`/admin/review`) with audit trails.
 
 ---
 
@@ -253,7 +253,7 @@ See [.env.example](.env.example) and [web/.env.example](web/.env.example) for th
 | **Qdrant & Neo4j** | `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION`, `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` | Default Qdrant alias is `medical_legal_active`. See [docs/QDRANT_SETUP.md](docs/QDRANT_SETUP.md). |
 | **Redis (Optional)** | `REDIS_URL`, `RATE_LIMIT_REDIS_URL`, `REDIS_CACHE_TTL_SECONDS`, `REDIS_SOCKET_TIMEOUT_SECONDS` | `effective_redis_url` prefers `REDIS_URL` and falls back to `RATE_LIMIT_REDIS_URL`. When unset or unreachable, the backend fails open to in-memory cache/limiters. See [docs/REDIS_SETUP.md](docs/REDIS_SETUP.md). |
 | **LLM & Embedding** | `LLM_PROVIDER`, `MODEL_NAME`, `GOOGLE_PROJECT_ID`, `GOOGLE_LOCATION`, `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL` | Production defaults to Google Vertex AI (`gemini-3.1-flash-lite`) and OpenRouter (`openai/text-embedding-3-small`, 1536 dims). |
-| **Auth & Monitoring** | `FIREBASE_SERVICE_ACCOUNT_JSON`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `METRICS_TOKEN` | Never expose `FIREBASE_SERVICE_ACCOUNT_JSON` or backend secrets in `web/`. |
+| **Auth & Monitoring** | `FIREBASE_SERVICE_ACCOUNT_JSON`, `FIREBASE_PROJECT_ID`, `GOOGLE_CLIENT_ID`, `API_KEY_HASH_PEPPER`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `METRICS_TOKEN` | Never expose `FIREBASE_SERVICE_ACCOUNT_JSON`, `API_KEY_HASH_PEPPER`, or backend secrets in `web/`. |
 | **Frontend (`web/`)** | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_FIREBASE_*` | Public browser-safe configuration only. |
 
 ---
@@ -278,7 +278,21 @@ Interactive OpenAPI documentation is served at `/docs` when the backend is runni
 | `POST` | `/api/v1/chat` | Bearer Token | Synchronous grounded answer with sanitized public `citations` |
 | `POST` | `/api/v1/chat/stream` | Bearer Token | Streams progress via Server-Sent Events (`status` → `final` → `done`) |
 | `POST` | `/api/v1/analyze` | Bearer Token | Compatibility endpoint for single-turn legal analysis |
-| `GET` | `/api/v1/status` | Public | Returns LangGraph GraphRAG agent availability |
+| `GET` | `/api/v1/status` | Public | Returns LangGraph GraphRAG agent availability (`503` when degraded) |
+
+### Developer API Keys & OpenAI-Compatible Endpoints
+
+Manage keys via the **Developer Portal** (`/developers` in the web UI). Generated `sk_live_...` keys are revealed once, stored as HMAC-SHA256 hashes, blocked from user/admin routes (`403`), and accepted via either `Authorization: Bearer <key>` or `X-API-Key: <key>`.
+
+| Method | Endpoint | Auth | Description |
+| :--- | :--- | :---: | :--- |
+| `GET` | `/api/v1/developer/keys` | User Session | List developer API keys owned by the signed-in user |
+| `POST` | `/api/v1/developer/keys` | User Session | Create a new `sk_live_...` API key (raw secret returned once) |
+| `DELETE` | `/api/v1/developer/keys/{key_id}` | User Session | Permanently revoke an owned API key |
+| `GET` | `/api/v1/developer/usage` | User Session | Check UTC daily request usage and active key count |
+| `POST` | `/api/v1/developer/chat` | API Key | Stateless grounded BHYT chat response with public citations |
+| `GET` | `/api/v1/models` | API Key | OpenAI-compatible model listing (`medipay-agent`) |
+| `POST` | `/api/v1/chat/completions` | API Key | OpenAI-compatible chat completions endpoint backed by MediPay GraphRAG |
 
 ### Auth, Conversations & Admin Review Queue
 
@@ -307,6 +321,22 @@ curl -X POST http://localhost:8000/api/v1/chat \
   -d '{
     "message": "Mức hưởng BHYT khi khám chữa bệnh trái tuyến tại bệnh viện tuyến tỉnh được quy định như thế nào?"
   }'
+```
+
+```python
+# Or integrate directly with the official OpenAI Python SDK using a MediPay sk_live_... key
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://medipay-api-1u5t.onrender.com/api/v1",
+    api_key=os.environ["MEDIPAY_API_KEY"],
+)
+resp = client.chat.completions.create(
+    model="medipay-agent",
+    messages=[{"role": "user", "content": "Mức hưởng BHYT khi khám trái tuyến là bao nhiêu?"}],
+)
+print(resp.choices[0].message.content)
 ```
 
 The SSE stream from `POST /api/v1/chat/stream` follows a strict verified lifecycle:

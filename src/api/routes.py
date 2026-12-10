@@ -4,7 +4,7 @@ import json
 import logging
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 
 from src.agents.graph import get_agent
@@ -20,13 +20,31 @@ from src.models.schemas import (
     AnalyzeResponse,
     ChatRequest,
     ChatResponse,
+    ErrorResponse,
 )
-from src.services.chat import ChatProviderError, GraphRagUnavailableError
+from src.services.chat import ChatProviderError, GraphRagUnavailableError, get_runtime
 from src.services.conversation_context import build_conversation_anchors, resolve_conversational_query
 from src.services.conversations import ConversationStoreError, get_conversation_store
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Agent"])
+
+_CHAT_ERROR_RESPONSES = {
+    401: {"model": ErrorResponse, "description": "Missing or invalid authentication token."},
+    413: {"model": ErrorResponse, "description": "Request body exceeds the size limit."},
+    422: {"model": ErrorResponse, "description": "Invalid request payload."},
+    429: {
+        "model": ErrorResponse,
+        "description": "Request rate limit or usage quota exceeded.",
+        "headers": {"Retry-After": {"schema": {"type": "integer"}, "description": "Seconds to wait."}},
+    },
+    500: {"model": ErrorResponse, "description": "Unexpected internal error."},
+}
+_AGENT_ERROR_RESPONSES = {
+    **_CHAT_ERROR_RESPONSES,
+    502: {"model": ErrorResponse, "description": "Chat provider unavailable."},
+    503: {"model": ErrorResponse, "description": "Required GraphRAG dependency unavailable."},
+}
 
 
 def _langgraph_provider():
@@ -268,10 +286,7 @@ async def _stream_agent(
     ),
     responses={
         200: {"description": "Grounded answer and provenance-checked citations."},
-        422: {"description": "Invalid request payload."},
-        502: {"description": "OpenAI chat provider unavailable."},
-        503: {"description": "Required GraphRAG dependency unavailable."},
-        500: {"description": "Unexpected internal error."},
+        **_AGENT_ERROR_RESPONSES,
     },
 )
 async def chat(
@@ -312,9 +327,21 @@ async def chat(
 
 @router.post(
     "/chat/stream",
+    response_class=StreamingResponse,
     status_code=status.HTTP_200_OK,
     summary="Stream verified chat lifecycle and final answer",
-    responses={200: {"description": "Server-sent events; final is emitted only after guardrails."}},
+    description=(
+        "Read the POST response as a server-sent event stream. A successful stream emits "
+        "status events, a verified final answer, and done. If processing fails after the "
+        "stream starts, an error event is emitted."
+    ),
+    responses={
+        200: {
+            "description": "Server-sent events.",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        },
+        **_CHAT_ERROR_RESPONSES,
+    },
 )
 async def chat_stream(
     request: ChatRequest,
@@ -345,6 +372,7 @@ async def chat_stream(
     status_code=status.HTTP_200_OK,
     summary="Analyze user input",
     description="Compatibility endpoint for non-conversational analysis.",
+    responses=_AGENT_ERROR_RESPONSES,
 )
 async def analyze(
     request: AnalyzeRequest,
@@ -362,8 +390,16 @@ async def analyze(
 @router.get(
     "/status",
     response_model=AgentStatusResponse,
+    responses={503: {"model": AgentStatusResponse, "description": "The agent is degraded."}},
     summary="Get agent status",
-    description="Check whether the LangGraph GraphRAG agent is available.",
+    description="Check GraphRAG availability. Use /ready for individual dependency checks.",
 )
-async def agent_status() -> AgentStatusResponse:
-    return AgentStatusResponse(status="ready", agent="LangGraph GraphRAG Agent v1.0")
+async def agent_status(response: Response) -> AgentStatusResponse:
+    checks = await get_runtime().readiness()
+    ready = all(checks.values())
+    if not ready:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return AgentStatusResponse(
+        status="ready" if ready else "degraded",
+        agent="LangGraph GraphRAG Agent v1.0",
+    )

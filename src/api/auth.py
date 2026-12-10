@@ -14,6 +14,30 @@ logger = logging.getLogger(__name__)
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 _initialized = False
+API_KEY_PREFIXES = ("sk_live_", "mp_live_", "mp_")
+_ALLOWED_GOOGLE_ISSUERS = frozenset({"accounts.google.com", "https://accounts.google.com"})
+
+
+def is_api_key_token(token: str | None) -> bool:
+    return bool(token and token.startswith(API_KEY_PREFIXES))
+
+
+def _ensure_api_key_not_allowed(credentials: HTTPAuthorizationCredentials | None) -> None:
+    if credentials is not None and is_api_key_token(credentials.credentials):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="API key is not allowed for this endpoint",
+        )
+
+
+def _has_firebase_admin_credentials() -> bool:
+    from src.config import get_settings
+
+    settings = get_settings()
+    return bool(
+        getattr(settings, "firebase_service_account_json", "").strip()
+        or os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+    )
 
 
 def _ensure_firebase_initialized() -> None:
@@ -56,57 +80,69 @@ def verify_firebase_token(credentials: HTTPAuthorizationCredentials | None) -> d
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing authorization token",
         )
+    _ensure_api_key_not_allowed(credentials)
     token = credentials.credentials
-    # 1. Try Firebase verification if configured
+
+    # 1. Try Firebase Admin SDK if credentials are explicitly configured (or already initialized)
     try:
-        _ensure_firebase_initialized()
-        decoded = fb_auth.verify_id_token(token)
-        return decoded
+        if _initialized or _has_firebase_admin_credentials():
+            _ensure_firebase_initialized()
+            decoded = fb_auth.verify_id_token(token)
+            return decoded
     except Exception:
         pass
 
-    # 2. Try Google OAuth2 ID token verification
+    # 2. Cryptographic Firebase ID token verification (audience = firebase_project_id)
     try:
         from google.auth.transport import requests as google_requests
         from google.oauth2 import id_token as google_id_token
 
-        google_client_id = os.getenv(
-            "GOOGLE_CLIENT_ID",
-            "325810411037-k8dn6iejobhf3da52fbrram55ndbt0t0.apps.googleusercontent.com",
-        )
-        try:
-            decoded = google_id_token.verify_oauth2_token(
+        from src.config import get_settings
+
+        settings = get_settings()
+        firebase_project_id = getattr(settings, "firebase_project_id", "").strip()
+        if firebase_project_id:
+            decoded = google_id_token.verify_firebase_token(
                 token,
                 google_requests.Request(),
-                google_client_id,
+                audience=firebase_project_id,
             )
-        except Exception:
-            # Also accept without strict audience if signed by Google accounts
-            decoded = google_id_token.verify_oauth2_token(
-                token,
-                google_requests.Request(),
-            )
-        return {
-            "uid": decoded.get("sub", ""),
-            "email": decoded.get("email", ""),
-            "name": decoded.get("name", ""),
-            "picture": decoded.get("picture", ""),
-        }
+            sub = str(decoded.get("sub") or "")
+            if sub:
+                return {
+                    "uid": sub,
+                    "email": decoded.get("email", ""),
+                    "email_verified": bool(decoded.get("email_verified", False)),
+                    "name": decoded.get("name", ""),
+                    "picture": decoded.get("picture", ""),
+                }
     except Exception:
         pass
 
-    # 3. Fallback: decode Google token or query tokeninfo
+    # 3. Strict Google OAuth2 ID token verification (audience + issuer required)
     try:
-        import httpx
-        with httpx.Client(timeout=4.0) as client:
-            resp = client.get(f"https://oauth2.googleapis.com/tokeninfo?id_token={token}")
-            if resp.status_code == 200:
-                data = resp.json()
+        from google.auth.transport import requests as google_requests
+        from google.oauth2 import id_token as google_id_token
+
+        from src.config import get_settings
+
+        settings = get_settings()
+        google_client_id = settings.google_client_id.strip()
+        if google_client_id:
+            decoded = google_id_token.verify_oauth2_token(
+                token,
+                google_requests.Request(),
+                audience=google_client_id,
+            )
+            issuer = str(decoded.get("iss") or "")
+            sub = str(decoded.get("sub") or "")
+            if issuer in _ALLOWED_GOOGLE_ISSUERS and sub:
                 return {
-                    "uid": data.get("sub", ""),
-                    "email": data.get("email", ""),
-                    "name": data.get("name", ""),
-                    "picture": data.get("picture", ""),
+                    "uid": sub,
+                    "email": decoded.get("email", ""),
+                    "email_verified": bool(decoded.get("email_verified", False)),
+                    "name": decoded.get("name", ""),
+                    "picture": decoded.get("picture", ""),
                 }
     except Exception:
         pass
@@ -121,6 +157,7 @@ def verify_firebase_token(credentials: HTTPAuthorizationCredentials | None) -> d
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
 ) -> dict[str, Any]:
+    _ensure_api_key_not_allowed(credentials)
     from src.config import get_settings
 
     settings = get_settings()
@@ -137,6 +174,11 @@ async def get_current_user(
 async def require_admin(
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
+    if user.get("guest"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required",
+        )
     uid = user.get("uid", "")
     from sqlalchemy import text
 

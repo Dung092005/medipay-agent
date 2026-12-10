@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
 
@@ -11,7 +12,7 @@ import { useAuth } from "../../lib/auth-context";
 import { AuthRoute } from "../../components/auth-route";
 
 type ChatMessage = { role: "user" | "assistant"; content: string; id: string; citations?: ChatCitation[] };
-type IconName = "arrow" | "book" | "chat" | "check" | "chevron" | "close" | "document" | "help" | "history" | "home" | "logout" | "menu" | "new" | "review" | "search" | "shield" | "sidebar" | "spark" | "user";
+type IconName = "arrow" | "book" | "chat" | "check" | "chevron" | "close" | "document" | "help" | "history" | "home" | "key" | "logout" | "menu" | "new" | "review" | "search" | "shield" | "sidebar" | "spark" | "user";
 
 const topicCards = [
   {
@@ -249,6 +250,7 @@ export default function HomePage() {
           <a className="bhyt-rail-item is-active" href="#main-chat" aria-label="Trang chính" title="Trang chính"><Icon name="home" /></a>
           <button className="bhyt-rail-item" type="button" aria-label="Chủ đề BHYT" title="Chủ đề BHYT" onClick={() => document.getElementById("bhyt-sidebar-topics")?.scrollIntoView({ behavior: "smooth" })}><Icon name="book" /></button>
           <button className="bhyt-rail-item" type="button" aria-label="Tra cứu gần đây" title="Tra cứu gần đây" onClick={() => document.getElementById("bhyt-sidebar-recents")?.scrollIntoView({ behavior: "smooth" })}><Icon name="history" /></button>
+          <Link className="bhyt-rail-item" href="/developers" aria-label="Lấy API Key" title="Lấy API Key"><Icon name="key" /></Link>
           <button className="bhyt-rail-item" type="button" aria-label="Trợ giúp" title="Trợ giúp" onClick={() => inputRef.current?.focus()}><Icon name="help" /></button>
         </nav>
         <div className="bhyt-rail-account">
@@ -316,6 +318,15 @@ export default function HomePage() {
                 {recentQuestions.map((item) => <button className="bhyt-sidebar-list-item" key={item} type="button" title={item} onClick={() => chooseTopic(item)}><Icon name="chat" /><span>{item}</span></button>)}
               </nav>
             ) : <p className="bhyt-sidebar-empty">Câu hỏi đã tra cứu sẽ hiện ở đây.</p>}
+          </section>
+
+          <section className="bhyt-sidebar-section" id="bhyt-sidebar-api" aria-labelledby="bhyt-sidebar-api-title">
+            <h2 id="bhyt-sidebar-api-title">Nhà phát triển</h2>
+            <nav className="bhyt-sidebar-list" aria-label="Công cụ API">
+              <Link className="bhyt-sidebar-list-item" href="/developers" title="Tạo và quản lý API Key MediPay">
+                <Icon name="key" /><span>Lấy API Key</span>
+              </Link>
+            </nav>
           </section>
         </div>
 
@@ -470,6 +481,7 @@ function Icon({ name }: { name: IconName }) {
     help: <><circle cx="12" cy="12" r="9"/><path d="M9.7 9a2.5 2.5 0 1 1 3.4 2.3c-.8.4-1.1.9-1.1 1.7M12 17h.01"/></>,
     history: <><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></>,
     home: <><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></>,
+    key: <><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-3 3 3 3m-6 0 3 3"/></>,
     logout: <><path d="M10 5H5v14h5M14 8l4 4-4 4M8 12h10"/></>,
     menu: <><path d="M4 7h16M4 12h16M4 17h16"/></>,
     new: <><path d="M12 5v14M5 12h14"/></>,
