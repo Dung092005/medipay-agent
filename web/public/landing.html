@@ -3,6 +3,62 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <script>
+    (function () {
+      var h = window.location.hash || "";
+      if (window.opener && window.opener !== window && /[#&]error=/.test(h)) {
+        try {
+          history.replaceState(null, "", window.location.pathname + window.location.search);
+        } catch (e) {}
+        try {
+          window.close();
+        } catch (e) {}
+        return;
+      }
+      if (!/[#&](access_token|id_token)=/.test(h)) return;
+      try {
+        history.replaceState(null, "", window.location.pathname + window.location.search);
+      } catch (e) {}
+      var payload = { type: "google-oauth-callback", hash: h };
+      try {
+        if (window.opener && window.opener !== window) {
+          window.opener.postMessage(payload, window.location.origin);
+        }
+      } catch (e) {}
+      try {
+        if (typeof BroadcastChannel === "function") {
+          var bc = new BroadcastChannel("medipay-google-oauth");
+          bc.postMessage(payload);
+          bc.close();
+        }
+      } catch (e) {}
+      try {
+        localStorage.setItem("medipay_google_oauth_callback", JSON.stringify({ hash: h, ts: Date.now() }));
+      } catch (e) {}
+      try {
+        var hideStyle = document.createElement("style");
+        hideStyle.id = "medipay-oauth-hide";
+        hideStyle.textContent = "body{visibility:hidden;background:#fbf6ef}";
+        document.head.appendChild(hideStyle);
+      } catch (e) {}
+      try {
+        window.close();
+      } catch (e) {}
+      setTimeout(function () {
+        try {
+          window.close();
+        } catch (e) {}
+      }, 150);
+      window.addEventListener("DOMContentLoaded", function () {
+        try {
+          var hide = document.getElementById("medipay-oauth-hide");
+          if (hide && hide.parentNode) hide.parentNode.removeChild(hide);
+          document.body.innerHTML =
+            '<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center;font-family:system-ui,-apple-system,sans-serif;background:#fbf6ef;color:#334155;font-size:15px;">Đang hoàn tất đăng nhập Google… Cửa sổ này sẽ tự đóng.</div>';
+        } catch (e) {}
+      });
+    })();
+  </script>
   <meta name="theme-color" content="#fbf6ef">
   <meta name="description" content="MediPay giúp bạn tra cứu quyền lợi BHYT, xem điều khoản liên quan và mở văn bản gốc để đối chiếu.">
   <title>MediPay — tra cứu BHYT có căn cứ</title>

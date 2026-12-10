@@ -211,6 +211,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // via postMessage and closes the popup. We only need to listen for it here,
     // instead of polling popup.location (which is fragile and blocked by COOP).
     return new Promise<void>((resolve, reject) => {
+      const OAUTH_CHANNEL = "medipay-google-oauth";
+      const OAUTH_STORAGE_KEY = "medipay_google_oauth_callback";
       const redirectUri = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
       const oauthUrl = `https://accounts.google.com/o/oauth2/v2/auth?` +
         `client_id=${encodeURIComponent(GOOGLE_CLIENT_ID)}` +
@@ -219,6 +221,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         `&scope=${encodeURIComponent("openid email profile")}` +
         `&nonce=${crypto.randomUUID()}` +
         `&prompt=select_account`;
+
+      try {
+        localStorage.removeItem(OAUTH_STORAGE_KEY);
+      } catch {}
 
       const width = 500;
       const height = 600;
@@ -238,9 +244,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       let settled = false;
+      let channel: BroadcastChannel | null = null;
 
       const cleanup = () => {
         window.removeEventListener("message", onMessage);
+        window.removeEventListener("storage", onStorage);
+        try {
+          channel?.close();
+        } catch {}
         clearInterval(closeWatcher);
       };
 
@@ -273,7 +284,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         if (!profile.email && idToken) {
           try {
-            const payloadBase64 = idToken.split(".")[1];
+            const payloadBase64 = idToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
             profile = JSON.parse(atob(payloadBase64));
           } catch {
             // ignore
@@ -299,15 +310,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         resolve();
       };
 
-      const onMessage = (event: MessageEvent) => {
-        if (event.origin !== redirectUri) return;
-        if (!event.data || event.data.type !== "google-oauth-callback") return;
-        const hash: string = event.data.hash || "";
+      const handleCallbackHash = (hash: string) => {
         if (!/[#&]?(access_token|id_token)=/.test(hash)) return;
+        try {
+          localStorage.removeItem(OAUTH_STORAGE_KEY);
+        } catch {}
         void completeSignIn(hash);
       };
 
+      const onMessage = (event: MessageEvent) => {
+        if (event.origin !== redirectUri) return;
+        if (!event.data || event.data.type !== "google-oauth-callback") return;
+        handleCallbackHash(String(event.data.hash || ""));
+      };
+
+      const onStorage = (event: StorageEvent) => {
+        if (event.key !== OAUTH_STORAGE_KEY || !event.newValue) return;
+        try {
+          const parsed = JSON.parse(event.newValue) as { hash?: string };
+          handleCallbackHash(String(parsed?.hash || ""));
+        } catch {
+          // ignore
+        }
+      };
+
       window.addEventListener("message", onMessage);
+      window.addEventListener("storage", onStorage);
+      try {
+        if (typeof BroadcastChannel === "function") {
+          channel = new BroadcastChannel(OAUTH_CHANNEL);
+          channel.onmessage = (event: MessageEvent) => {
+            if (!event.data || event.data.type !== "google-oauth-callback") return;
+            handleCallbackHash(String(event.data.hash || ""));
+          };
+        }
+      } catch {
+        // ignore
+      }
 
       // Watchdog: user closed the popup without finishing.
       const closeWatcher = setInterval(() => {
