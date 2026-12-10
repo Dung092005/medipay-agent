@@ -313,10 +313,18 @@ function DeveloperConsole() {
                   onClick={async () => {
                     setReauthing(true);
                     try {
-                      await signInWithGoogle();
-                      setError("");
-                      setNeedsReauth(false);
+                      const ok = await signInWithGoogle();
+                      if (ok) {
+                        setError("");
+                        setNeedsReauth(false);
+                      } else {
+                        setNeedsReauth(true);
+                        setError(
+                          "Chưa nhận được phiên đăng nhập Google mới. Vui lòng thử bấm Đăng nhập lại bằng Google.",
+                        );
+                      }
                     } catch (err) {
+                      setNeedsReauth(true);
                       setError(
                         err instanceof Error
                           ? err.message
@@ -359,7 +367,9 @@ function DeveloperConsole() {
             <button
               type="submit"
               className={styles.primary}
-              disabled={busy || !name.trim() || active >= usage.key_limit || !canManage}
+              disabled={
+                busy || !name.trim() || active >= usage.key_limit || !canManage || needsReauth
+              }
             >
               {busy ? "Đang tạo..." : "+ Tạo API Key"}
             </button>

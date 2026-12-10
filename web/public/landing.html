@@ -6,55 +6,210 @@
   <script>
     (function () {
       var h = window.location.hash || "";
-      if (window.opener && window.opener !== window && /[#&]error=/.test(h)) {
+      var RETURN_KEY = "medipay_oauth_return_to";
+      var AUTH_KEY = "bhyt_auth_user";
+      var CB_KEY = "medipay_google_oauth_callback";
+      var CHANNEL_NAME = "medipay-google-oauth";
+
+      function consumeReturnTo() {
+        try {
+          var raw = localStorage.getItem(RETURN_KEY);
+          if (!raw) return "";
+          localStorage.removeItem(RETURN_KEY);
+          var parsed = JSON.parse(raw);
+          var path = parsed && parsed.path;
+          var ts = Number((parsed && parsed.ts) || 0);
+          if (
+            typeof path === "string" &&
+            path.charAt(0) === "/" &&
+            path.indexOf("//") !== 0 &&
+            Date.now() - ts < 300000
+          ) {
+            return path;
+          }
+        } catch (e) {}
+        return "";
+      }
+
+      function decodeJwtPayload(jwt) {
+        try {
+          var parts = String(jwt || "").split(".");
+          if (parts.length < 2) return null;
+          var b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+          while (b64.length % 4) b64 += "=";
+          var bin = atob(b64);
+          var jsonStr = "";
+          if (typeof TextDecoder === "function") {
+            var bytes = new Uint8Array(bin.length);
+            for (var i = 0; i < bin.length; i++) {
+              bytes[i] = bin.charCodeAt(i);
+            }
+            jsonStr = new TextDecoder("utf-8").decode(bytes);
+          } else {
+            jsonStr = decodeURIComponent(escape(bin));
+          }
+          return JSON.parse(jsonStr);
+        } catch (e) {
+          return null;
+        }
+      }
+
+      var hasOpener = false;
+      try {
+        hasOpener = Boolean(window.opener && window.opener !== window);
+      } catch (e) {
+        hasOpener = false;
+      }
+      var isPopup = hasOpener || window.name === "GoogleSignIn";
+
+      if (/[#&]error=/.test(h)) {
         try {
           history.replaceState(null, "", window.location.pathname + window.location.search);
         } catch (e) {}
-        try {
-          window.close();
-        } catch (e) {}
+        if (isPopup) {
+          try {
+            window.close();
+          } catch (e) {}
+          return;
+        }
+        var errRet = consumeReturnTo();
+        if (errRet) {
+          try {
+            window.location.replace(errRet);
+          } catch (e) {}
+        }
         return;
       }
+
       if (!/[#&](access_token|id_token)=/.test(h)) return;
+
       try {
         history.replaceState(null, "", window.location.pathname + window.location.search);
       } catch (e) {}
-      var payload = { type: "google-oauth-callback", hash: h };
-      try {
-        if (window.opener && window.opener !== window) {
-          window.opener.postMessage(payload, window.location.origin);
-        }
-      } catch (e) {}
-      try {
-        if (typeof BroadcastChannel === "function") {
-          var bc = new BroadcastChannel("medipay-google-oauth");
-          bc.postMessage(payload);
-          bc.close();
-        }
-      } catch (e) {}
-      try {
-        localStorage.setItem("medipay_google_oauth_callback", JSON.stringify({ hash: h, ts: Date.now() }));
-      } catch (e) {}
+
       try {
         var hideStyle = document.createElement("style");
         hideStyle.id = "medipay-oauth-hide";
         hideStyle.textContent = "body{visibility:hidden;background:#fbf6ef}";
         document.head.appendChild(hideStyle);
       } catch (e) {}
+
+      var params = new URLSearchParams(h.replace(/^#/, ""));
+      var idToken = params.get("id_token") || "";
+      var accessToken = params.get("access_token") || "";
+      var tokenToStore = idToken || accessToken;
+      var payload = idToken ? decodeJwtPayload(idToken) : null;
+
+      if (tokenToStore) {
+        try {
+          var preservedRole = "user";
+          try {
+            var prevRaw = localStorage.getItem(AUTH_KEY);
+            var prev = prevRaw ? JSON.parse(prevRaw) : null;
+            if (payload && payload.sub && prev && prev.uid === payload.sub && prev.role === "admin") {
+              preservedRole = "admin";
+            }
+          } catch (e) {}
+
+          var freshUser = {
+            uid: (payload && payload.sub) || ("google-" + Date.now()),
+            email: (payload && payload.email) || "user@google.com",
+            displayName:
+              (payload && (payload.name || payload.given_name)) || "Người dùng Google",
+            photoURL: (payload && payload.picture) || null,
+            role: preservedRole,
+            idToken: tokenToStore
+          };
+          localStorage.setItem(AUTH_KEY, JSON.stringify(freshUser));
+        } catch (e) {}
+      }
+
       try {
-        window.close();
+        localStorage.setItem(CB_KEY, JSON.stringify({ hash: h, ts: Date.now() }));
       } catch (e) {}
-      setTimeout(function () {
+
+      var returnTo = consumeReturnTo();
+      if (!isPopup) {
+        try {
+          window.location.replace(returnTo || "/chat");
+        } catch (e) {
+          window.location.href = returnTo || "/chat";
+        }
+        return;
+      }
+
+      var cbPayload = { type: "google-oauth-callback", hash: h };
+      try {
+        if (hasOpener) {
+          window.opener.postMessage(cbPayload, window.location.origin);
+        }
+      } catch (e) {}
+
+      var bc = null;
+      var fallbackTimer = 0;
+      function closePopupNow() {
+        if (fallbackTimer) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = 0;
+        }
+        try {
+          if (bc) {
+            bc.close();
+            bc = null;
+          }
+        } catch (e) {}
         try {
           window.close();
         } catch (e) {}
-      }, 150);
+      }
+
+      try {
+        if (typeof BroadcastChannel === "function") {
+          bc = new BroadcastChannel(CHANNEL_NAME);
+          bc.onmessage = function (ev) {
+            if (ev && ev.data && ev.data.type === "google-oauth-ack") {
+              closePopupNow();
+            }
+          };
+          bc.postMessage(cbPayload);
+        }
+      } catch (e) {}
+
+      fallbackTimer = setTimeout(closePopupNow, 350);
+
       window.addEventListener("DOMContentLoaded", function () {
         try {
           var hide = document.getElementById("medipay-oauth-hide");
           if (hide && hide.parentNode) hide.parentNode.removeChild(hide);
-          document.body.innerHTML =
-            '<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center;font-family:system-ui,-apple-system,sans-serif;background:#fbf6ef;color:#334155;font-size:15px;">Đang hoàn tất đăng nhập Google… Cửa sổ này sẽ tự đóng.</div>';
+          document.body.innerHTML = "";
+          var wrap = document.createElement("div");
+          wrap.id = "medipay-oauth-status";
+          wrap.setAttribute(
+            "style",
+            "display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;min-height:100vh;padding:24px;text-align:center;font-family:system-ui,-apple-system,sans-serif;background:#fbf6ef;color:#334155;font-size:15px;"
+          );
+          var msg = document.createElement("p");
+          msg.style.margin = "0";
+          msg.textContent = "Đang hoàn tất đăng nhập Google… Cửa sổ này sẽ tự đóng.";
+          wrap.appendChild(msg);
+          document.body.appendChild(wrap);
+
+          setTimeout(function () {
+            try {
+              if (!window.closed && wrap && !document.getElementById("medipay-oauth-continue")) {
+                var target = returnTo || "/chat";
+                var link = document.createElement("a");
+                link.id = "medipay-oauth-continue";
+                link.href = target;
+                link.textContent = "Tiếp tục về MediPay";
+                link.setAttribute(
+                  "style",
+                  "display:inline-block;padding:10px 18px;border-radius:10px;background:#0f766e;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;"
+                );
+                wrap.appendChild(link);
+              }
+            } catch (e) {}
+          }, 900);
         } catch (e) {}
       });
     })();

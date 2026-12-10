@@ -27,7 +27,7 @@ type AuthContextValue = {
   serverStatus: ServerStatus;
   warmupStep: number;
   warmupMessage: string;
-  signInWithGoogle: () => Promise<void>;
+  signInWithGoogle: () => Promise<boolean>;
   signOut: () => Promise<void>;
   warmupServer: () => Promise<void>;
   isAdmin: boolean;
@@ -42,6 +42,45 @@ const GOOGLE_CLIENT_ID =
   "419992923844-mfdcpr3l6bm4rs7bmd57m8lq7jr8lvgs.apps.googleusercontent.com";
 
 const LOCAL_STORAGE_KEY = "bhyt_auth_user";
+const OAUTH_CHANNEL = "medipay-google-oauth";
+const OAUTH_CALLBACK_KEY = "medipay_google_oauth_callback";
+const OAUTH_RETURN_KEY = "medipay_oauth_return_to";
+const OAUTH_PENDING_MAX_AGE_MS = 5 * 60 * 1000;
+
+function decodeJwtPayload(token: string): Record<string, any> | null {
+  try {
+    const parts = token.split(".");
+    if (parts.length < 2) return null;
+    let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    const jsonStr =
+      typeof TextDecoder === "function"
+        ? new TextDecoder("utf-8").decode(bytes)
+        : decodeURIComponent(escape(bin));
+    return JSON.parse(jsonStr) as Record<string, any>;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredAuthUser(): AuthUser | null {
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AuthUser;
+    if (parsed?.uid && parsed?.email) {
+      return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
 
 const LOCAL_GUEST: AuthUser = {
   uid: "dev-anonymous",
@@ -172,14 +211,172 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     warmupServer();
   }, [warmupServer]);
 
-  // 3. Google Sign In Handler (Supports GIS popup and Firebase popup)
-  const signInWithGoogle = useCallback(async () => {
+  const lastAppliedTokenRef = useRef<string>("");
+
+  const applyOAuthHash = useCallback(async (hash: string): Promise<AuthUser | null> => {
+    if (!/[#&]?(access_token|id_token)=/.test(hash)) return null;
+
+    const params = new URLSearchParams(hash.replace(/^#/, ""));
+    const idToken = params.get("id_token") || "";
+    const accessToken = params.get("access_token") || "";
+    const tokenToStore = idToken || accessToken;
+    if (!tokenToStore) return null;
+
+    try {
+      localStorage.removeItem(OAUTH_CALLBACK_KEY);
+    } catch {}
+
+    if (lastAppliedTokenRef.current === tokenToStore) {
+      const existingSame = readStoredAuthUser();
+      if (existingSame?.idToken === tokenToStore) {
+        setUser(existingSame);
+        return existingSame;
+      }
+    }
+    lastAppliedTokenRef.current = tokenToStore;
+
+    let profile: Record<string, any> = (idToken ? decodeJwtPayload(idToken) : null) || {};
+    const existing = readStoredAuthUser();
+    const uidFromJwt = typeof profile.sub === "string" ? profile.sub : "";
+    let role: UserRole =
+      uidFromJwt && existing?.uid === uidFromJwt && existing?.role === "admin" ? "admin" : "user";
+
+    let authUser: AuthUser = {
+      uid: profile.sub || profile.id || `google-${Date.now()}`,
+      email: profile.email || "user@google.com",
+      displayName: profile.name || profile.given_name || "Người dùng Google",
+      photoURL: profile.picture || null,
+      role,
+      idToken: tokenToStore,
+    };
+
+    setUser(authUser);
+    setLoading(false);
+    try {
+      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(authUser));
+    } catch {}
+
+    if (accessToken && (!profile.email || !profile.name || !profile.picture)) {
+      try {
+        const userRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (userRes.ok) {
+          const userInfo = (await userRes.json()) as Record<string, any>;
+          profile = { ...profile, ...userInfo };
+          authUser = {
+            ...authUser,
+            uid: profile.sub || profile.id || authUser.uid,
+            email: profile.email || authUser.email,
+            displayName: profile.name || profile.given_name || authUser.displayName,
+            photoURL: profile.picture || authUser.photoURL,
+          };
+          setUser(authUser);
+          try {
+            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(authUser));
+          } catch {}
+        }
+      } catch {
+        // ignore network hiccup; JWT claims already populated
+      }
+    }
+
+    const syncedRole = await fetchUserRole(authUser.uid, authUser.idToken);
+    if (syncedRole !== authUser.role) {
+      authUser = { ...authUser, role: syncedRole };
+      setUser(authUser);
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(authUser));
+      } catch {}
+    }
+
+    return authUser;
+  }, []);
+
+  // Permanent OAuth callback & cross-tab storage synchronization
+  useEffect(() => {
+    if (authBypassEnabled || typeof window === "undefined") return;
+
+    try {
+      const pendingRaw = localStorage.getItem(OAUTH_CALLBACK_KEY);
+      if (pendingRaw) {
+        const parsed = JSON.parse(pendingRaw) as { hash?: string; ts?: number };
+        const ageMs = Date.now() - Number(parsed?.ts || 0);
+        if (parsed?.hash && ageMs >= 0 && ageMs < OAUTH_PENDING_MAX_AGE_MS) {
+          void applyOAuthHash(String(parsed.hash));
+        } else {
+          localStorage.removeItem(OAUTH_CALLBACK_KEY);
+        }
+      }
+    } catch {}
+
+    const origin = window.location.origin;
+
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== origin) return;
+      if (!event.data || event.data.type !== "google-oauth-callback") return;
+      void applyOAuthHash(String(event.data.hash || ""));
+    };
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === OAUTH_CALLBACK_KEY && event.newValue) {
+        try {
+          const parsed = JSON.parse(event.newValue) as { hash?: string };
+          if (parsed?.hash) {
+            void applyOAuthHash(String(parsed.hash));
+          }
+        } catch {}
+        return;
+      }
+      if (event.key === LOCAL_STORAGE_KEY) {
+        if (!event.newValue) {
+          setUser(null);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(event.newValue) as AuthUser;
+          if (parsed?.uid && parsed?.email) {
+            setUser(parsed);
+            setLoading(false);
+          }
+        } catch {}
+      }
+    };
+
+    window.addEventListener("message", onMessage);
+    window.addEventListener("storage", onStorage);
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel === "function") {
+        channel = new BroadcastChannel(OAUTH_CHANNEL);
+        channel.onmessage = (event: MessageEvent) => {
+          if (!event.data || event.data.type !== "google-oauth-callback") return;
+          try {
+            channel?.postMessage({ type: "google-oauth-ack" });
+          } catch {}
+          void applyOAuthHash(String(event.data.hash || ""));
+        };
+      }
+    } catch {}
+
+    return () => {
+      window.removeEventListener("message", onMessage);
+      window.removeEventListener("storage", onStorage);
+      try {
+        channel?.close();
+      } catch {}
+    };
+  }, [applyOAuthHash]);
+
+  // 3. Google Sign In Handler (Supports same-tab redirect for top-level windows & hardened popup for iframes)
+  const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     if (authBypassEnabled) {
       setUser(LOCAL_GUEST);
       try {
         localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(LOCAL_GUEST));
       } catch {}
-      return;
+      return true;
     }
 
     // Try Firebase first if fully configured
@@ -199,32 +396,55 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         };
         setUser(authUser);
         localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(authUser));
-        return;
+        return true;
       } catch (err: any) {
-        console.warn("Firebase popup failed or not set up, falling back to Google OAuth popup:", err);
+        console.warn("Firebase popup failed or not set up, falling back to Google OAuth:", err);
       }
     }
 
-    // Direct Google OAuth 2.0 Popup Flow.
-    // The popup redirects back to our origin with tokens in the URL hash;
-    // OAuthCallbackBridge (mounted in the root layout) forwards that hash to us
-    // via postMessage and closes the popup. We only need to listen for it here,
-    // instead of polling popup.location (which is fragile and blocked by COOP).
-    return new Promise<void>((resolve, reject) => {
-      const OAUTH_CHANNEL = "medipay-google-oauth";
-      const OAUTH_STORAGE_KEY = "medipay_google_oauth_callback";
-      const redirectUri = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
-      const oauthUrl = `https://accounts.google.com/o/oauth2/v2/auth?` +
-        `client_id=${encodeURIComponent(GOOGLE_CLIENT_ID)}` +
-        `&redirect_uri=${encodeURIComponent(redirectUri)}` +
-        `&response_type=token%20id_token` +
-        `&scope=${encodeURIComponent("openid email profile")}` +
-        `&nonce=${crypto.randomUUID()}` +
-        `&prompt=select_account`;
+    const redirectUri = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
+    const oauthUrl =
+      `https://accounts.google.com/o/oauth2/v2/auth?` +
+      `client_id=${encodeURIComponent(GOOGLE_CLIENT_ID)}` +
+      `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+      `&response_type=token%20id_token` +
+      `&scope=${encodeURIComponent("openid email profile")}` +
+      `&nonce=${crypto.randomUUID()}` +
+      `&prompt=select_account`;
+
+    const isEmbeddedIframe = typeof window !== "undefined" && window.self !== window.top;
+
+    // Top-level pages (/developers, /login, /admin/login): use same-tab OAuth redirect.
+    // This completely avoids popup blockers and Chrome COOP severing window.opener/popup.closed.
+    if (!isEmbeddedIframe && typeof window !== "undefined") {
+      const pathname = window.location.pathname || "/chat";
+      const search = window.location.search || "";
+      const returnPath =
+        pathname === "/login"
+          ? "/chat"
+          : pathname === "/admin/login"
+            ? "/admin/review"
+            : `${pathname}${search}`;
 
       try {
-        localStorage.removeItem(OAUTH_STORAGE_KEY);
+        localStorage.removeItem(OAUTH_CALLBACK_KEY);
+        localStorage.setItem(OAUTH_RETURN_KEY, JSON.stringify({ path: returnPath, ts: Date.now() }));
       } catch {}
+
+      window.location.assign(oauthUrl);
+      return new Promise<boolean>((resolve) => {
+        setTimeout(() => resolve(false), 15000);
+      });
+    }
+
+    // Embedded iframe (e.g. landing page /login?modal=1 dialog): hardened popup flow.
+    return new Promise<boolean>((resolve, reject) => {
+      try {
+        localStorage.removeItem(OAUTH_RETURN_KEY);
+        localStorage.removeItem(OAUTH_CALLBACK_KEY);
+      } catch {}
+
+      const previousToken = readStoredAuthUser()?.idToken || "";
 
       const width = 500;
       const height = 600;
@@ -245,6 +465,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       let settled = false;
       let channel: BroadcastChannel | null = null;
+      let closeWatcher: ReturnType<typeof setInterval> | null = null;
+      let graceTimer: ReturnType<typeof setTimeout> | null = null;
 
       const cleanup = () => {
         window.removeEventListener("message", onMessage);
@@ -252,85 +474,84 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         try {
           channel?.close();
         } catch {}
-        clearInterval(closeWatcher);
+        if (closeWatcher) {
+          clearInterval(closeWatcher);
+          closeWatcher = null;
+        }
+        if (graceTimer) {
+          clearTimeout(graceTimer);
+          graceTimer = null;
+        }
       };
 
-      const completeSignIn = async (hash: string) => {
+      const completeWithHash = async (hash: string) => {
         if (settled) return;
         settled = true;
         cleanup();
         try {
           popup.close();
         } catch {}
-
-        const params = new URLSearchParams(hash.replace(/^#/, ""));
-        const idToken = params.get("id_token") || "";
-        const accessToken = params.get("access_token") || "";
-
-        // Fetch Google User Profile using accessToken or decode idToken
-        let profile: any = {};
-        if (accessToken) {
-          try {
-            const userRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-              headers: { Authorization: `Bearer ${accessToken}` },
-            });
-            if (userRes.ok) {
-              profile = await userRes.json();
-            }
-          } catch {
-            // ignore
-          }
-        }
-
-        if (!profile.email && idToken) {
-          try {
-            const payloadBase64 = idToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-            profile = JSON.parse(atob(payloadBase64));
-          } catch {
-            // ignore
-          }
-        }
-
-        const authUser: AuthUser = {
-          uid: profile.sub || profile.id || `google-${Date.now()}`,
-          email: profile.email || "user@google.com",
-          displayName: profile.name || profile.given_name || "Người dùng Google",
-          photoURL: profile.picture || null,
-          role: "user",
-          idToken: idToken || accessToken,
-        };
-
-        setUser(authUser);
-        try {
-          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(authUser));
-        } catch {}
-
-        // Also notify backend in background
-        fetchUserRole(authUser.uid, authUser.idToken).catch(() => {});
-        resolve();
+        const updated = await applyOAuthHash(hash);
+        resolve(Boolean(updated?.idToken));
       };
 
-      const handleCallbackHash = (hash: string) => {
-        if (!/[#&]?(access_token|id_token)=/.test(hash)) return;
+      const completeWithStoredUser = (stored: AuthUser) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
         try {
-          localStorage.removeItem(OAUTH_STORAGE_KEY);
+          popup.close();
         } catch {}
-        void completeSignIn(hash);
+        setUser(stored);
+        setLoading(false);
+        resolve(true);
+      };
+
+      const checkStorageFallback = (): boolean => {
+        try {
+          const pendingRaw = localStorage.getItem(OAUTH_CALLBACK_KEY);
+          if (pendingRaw) {
+            const parsed = JSON.parse(pendingRaw) as { hash?: string };
+            if (parsed?.hash && /[#&]?(access_token|id_token)=/.test(parsed.hash)) {
+              void completeWithHash(String(parsed.hash));
+              return true;
+            }
+          }
+        } catch {}
+        const fresh = readStoredAuthUser();
+        if (fresh?.idToken && fresh.idToken !== previousToken) {
+          completeWithStoredUser(fresh);
+          return true;
+        }
+        return false;
       };
 
       const onMessage = (event: MessageEvent) => {
         if (event.origin !== redirectUri) return;
         if (!event.data || event.data.type !== "google-oauth-callback") return;
-        handleCallbackHash(String(event.data.hash || ""));
+        const hash = String(event.data.hash || "");
+        if (!/[#&]?(access_token|id_token)=/.test(hash)) return;
+        void completeWithHash(hash);
       };
 
       const onStorage = (event: StorageEvent) => {
-        if (event.key !== OAUTH_STORAGE_KEY || !event.newValue) return;
-        try {
-          const parsed = JSON.parse(event.newValue) as { hash?: string };
-          handleCallbackHash(String(parsed?.hash || ""));
-        } catch {
-          // ignore
+        if (event.key === OAUTH_CALLBACK_KEY && event.newValue) {
+          try {
+            const parsed = JSON.parse(event.newValue) as { hash?: string };
+            const hash = String(parsed?.hash || "");
+            if (/[#&]?(access_token|id_token)=/.test(hash)) {
+              void completeWithHash(hash);
+            }
+          } catch {}
+          return;
+        }
+        if (event.key === LOCAL_STORAGE_KEY && event.newValue) {
+          try {
+            const parsed = JSON.parse(event.newValue) as AuthUser;
+            if (parsed?.idToken && parsed.idToken !== previousToken) {
+              completeWithStoredUser(parsed);
+            }
+          } catch {}
         }
       };
 
@@ -341,23 +562,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           channel = new BroadcastChannel(OAUTH_CHANNEL);
           channel.onmessage = (event: MessageEvent) => {
             if (!event.data || event.data.type !== "google-oauth-callback") return;
-            handleCallbackHash(String(event.data.hash || ""));
+            try {
+              channel?.postMessage({ type: "google-oauth-ack" });
+            } catch {}
+            const hash = String(event.data.hash || "");
+            if (/[#&]?(access_token|id_token)=/.test(hash)) {
+              void completeWithHash(hash);
+            }
           };
         }
-      } catch {
-        // ignore
-      }
+      } catch {}
 
-      // Watchdog: user closed the popup without finishing.
-      const closeWatcher = setInterval(() => {
-        if (popup.closed && !settled) {
+      closeWatcher = setInterval(() => {
+        if (!popup.closed || settled) return;
+        if (closeWatcher) {
+          clearInterval(closeWatcher);
+          closeWatcher = null;
+        }
+        if (checkStorageFallback()) return;
+        graceTimer = setTimeout(() => {
+          if (settled || checkStorageFallback()) return;
           settled = true;
           cleanup();
-          resolve();
-        }
-      }, 500);
+          resolve(false);
+        }, 1000);
+      }, 400);
     });
-  }, []);
+  }, [applyOAuthHash]);
 
   const signOut = useCallback(async () => {
     try {

@@ -9,7 +9,7 @@ type AdminAuthContextValue = {
   isAuthenticated: boolean;
   isReady: boolean;
   isAdmin: boolean;
-  signInWithGoogle: () => Promise<void>;
+  signInWithGoogle: () => Promise<boolean>;
   login: (username: string, password: string) => LoginResult;
   logout: () => void;
   user: { email: string; displayName: string; photoURL: string | null } | null;
