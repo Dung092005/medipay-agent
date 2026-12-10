@@ -34,6 +34,16 @@ class Settings(BaseSettings):
     metrics_token: str = ""
     allow_guest_access: bool = False
 
+    # User-managed MediPay API keys (disabled in production until checklist passes).
+    api_keys_enabled: bool = False
+    api_key_max_per_user: int = Field(default=50, ge=1, le=500)
+    api_key_user_rate_limit_requests: int = Field(default=20, ge=1, le=10_000)
+    api_key_user_rate_limit_window_seconds: int = Field(default=60, ge=1, le=86_400)
+    api_key_user_cost_quota_units: int = Field(default=30_000, ge=1_000, le=10_000_000)
+    api_key_create_limit_per_hour: int = Field(default=10, ge=1, le=1_000)
+    api_key_require_verified_email: bool = True
+    api_key_hash_pepper: str = ""
+
     llm_provider: str = "google"
     model_name: str = "gemini-3.1-flash-lite"
     openai_api_key: str = ""
@@ -179,6 +189,8 @@ class Settings(BaseSettings):
         origins = [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
         if not origins or "*" in origins:
             missing.append("CORS_ORIGINS (explicit origins required)")
+        if self.api_keys_enabled and not self.api_key_hash_pepper.strip():
+            missing.append("API_KEY_HASH_PEPPER")
         if missing:
             raise ValueError("Production configuration incomplete: " + ", ".join(missing))
 

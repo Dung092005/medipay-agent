@@ -128,6 +128,23 @@ create index if not exists conversations_owner_updated_idx
 create index if not exists conversation_turns_owner_created_idx
     on public.conversation_turns(owner_uid, conversation_id, created_at desc);
 
+create table if not exists public.api_keys (
+    key_id uuid primary key,
+    owner_uid text not null references public.users(uid) on delete cascade,
+    name text not null check (char_length(trim(name)) between 1 and 60),
+    key_prefix text not null,
+    key_last4 text not null check (char_length(key_last4) = 4),
+    key_hash text not null unique,
+    created_at timestamptz not null default now(),
+    last_used_at timestamptz,
+    revoked_at timestamptz,
+    expires_at timestamptz
+);
+create index if not exists api_keys_owner_active_idx
+    on public.api_keys(owner_uid) where revoked_at is null;
+create index if not exists api_keys_owner_created_idx
+    on public.api_keys(owner_uid, created_at desc);
+
 create table if not exists public.review_queue_items (
     review_id text primary key,
     domain text not null check (domain in ('legal_document', 'hospital_fee_ocr')),
@@ -423,6 +440,11 @@ join dataset_state runtime on runtime.singleton
 join datasets r on r.dataset_id = runtime.active_dataset_id
 where c.dataset_id = runtime.active_dataset_id;
 
+create schema if not exists auth;
+create or replace function auth.firebase_uid() returns text
+language sql stable
+as $$ select nullif(current_setting('request.jwt.claim.sub', true), '') $$;
+
 -- The corpus is public reference data, but only the active release is exposed
 -- to client roles.  Staging/superseded releases remain worker-only; this is
 -- important because the views below use security_invoker.
@@ -434,7 +456,7 @@ begin
         'datasets', 'dataset_state', 'documents', 'document_aliases',
         'release_projections',
         'legal_units', 'document_tables', 'table_cells',
-        'chunks', 'users', 'conversations', 'conversation_turns',
+        'chunks', 'users', 'conversations', 'conversation_turns', 'api_keys',
         'review_queue_items', 'review_audit_events'
     ] loop
         execute format('alter table public.%I enable row level security', table_name);
@@ -481,6 +503,13 @@ begin
     create policy owner_all on public.conversation_turns
         for all to authenticated using (owner_uid = auth.uid()::text)
         with check (owner_uid = auth.uid()::text);
+    drop policy if exists service_role_all on public.api_keys;
+    drop policy if exists owner_all on public.api_keys;
+    create policy service_role_all on public.api_keys
+        for all to service_role using (true) with check (true);
+    create policy owner_all on public.api_keys
+        for all to authenticated using (owner_uid = auth.firebase_uid())
+        with check (owner_uid = auth.firebase_uid());
     drop policy if exists admin_review_read on public.review_queue_items;
     drop policy if exists admin_review_update on public.review_queue_items;
     drop policy if exists admin_audit_read on public.review_audit_events;
@@ -499,3 +528,5 @@ begin
             select 1 from public.users u where u.uid = auth.uid()::text and u.role = 'admin'
         ));
 end $$;
+
+grant select, insert, update, delete on public.api_keys to authenticated;

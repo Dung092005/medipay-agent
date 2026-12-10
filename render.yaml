@@ -63,3 +63,19 @@ services:
         sync: false
       - key: METRICS_TOKEN
         sync: false
+      - key: API_KEYS_ENABLED
+        value: "false"
+      - key: API_KEY_MAX_PER_USER
+        value: "50"
+      - key: API_KEY_USER_RATE_LIMIT_REQUESTS
+        value: "20"
+      - key: API_KEY_USER_RATE_LIMIT_WINDOW_SECONDS
+        value: "60"
+      - key: API_KEY_USER_COST_QUOTA_UNITS
+        value: "30000"
+      - key: API_KEY_CREATE_LIMIT_PER_HOUR
+        value: "10"
+      - key: API_KEY_REQUIRE_VERIFIED_EMAIL
+        value: "true"
+      - key: API_KEY_HASH_PEPPER
+        sync: false

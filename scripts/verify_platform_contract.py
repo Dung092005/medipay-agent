@@ -49,6 +49,7 @@ def main() -> int:
                 "OPENAI_API_KEY",
                 "FIREBASE_SERVICE_ACCOUNT_JSON",
                 "METRICS_TOKEN",
+                "API_KEY_HASH_PEPPER",
             )
         ),
         "backend_reads_render_port": 'os.environ.get("PORT", "8000")' in dockerfile

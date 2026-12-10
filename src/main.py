@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 
+from src.api.api_keys_routes import router as api_keys_router
 from src.api.auth_routes import router as auth_router
 from src.api.limits import (
     CostQuota,
@@ -73,12 +74,16 @@ app = FastAPI(
     title="MediPay Agent API",
     description=(
         "Backend API for BHYT questions, hospital fee analysis, and payment guidance. "
-        "Built with FastAPI, Supabase lexical/PageIndex, Qdrant semantic search, and Neo4j GraphRAG."
+        "Built with FastAPI, Supabase lexical/PageIndex, Qdrant semantic search, and Neo4j GraphRAG.\n\n"
+        "Authentication uses `Authorization: Bearer <token>`. User-generated MediPay API keys "
+        "(`mp_live_...`) are accepted only on `POST /api/v1/chat` and `POST /api/v1/chat/stream`; "
+        "all `/api/v1/auth/*` and `/api/v1/analyze` endpoints require a Firebase/Google user session."
     ),
     version="1.0.0",
     lifespan=lifespan,
     openapi_tags=[
         {"name": "Agent", "description": "Grounded chat and agent status endpoints."},
+        {"name": "API Keys", "description": "Create, list, and revoke user MediPay API keys."},
         {"name": "System", "description": "Application health and readiness endpoints."},
     ],
 )
@@ -228,13 +233,22 @@ async def validation_error_handler(request: Request, error: RequestValidationErr
 
 @app.exception_handler(HTTPException)
 async def http_error_handler(request: Request, error: HTTPException):
-    code = {
+    default_code = {
         401: "unauthorized",
         403: "forbidden",
+        404: "not_found",
+        409: "conflict",
+        422: "invalid_request",
+        429: "rate_limited",
         502: "provider_unavailable",
         503: "dependency_unavailable",
     }.get(error.status_code, "internal_error")
-    return _error_response(request, error.status_code, code, str(error.detail))
+    code = getattr(error, "code", None) or default_code
+    response = _error_response(request, error.status_code, code, str(error.detail))
+    if error.headers:
+        for header_name, header_value in error.headers.items():
+            response.headers[header_name] = header_value
+    return response
 
 
 @app.exception_handler(Exception)
@@ -245,6 +259,7 @@ async def unexpected_error_handler(request: Request, error: Exception):
 
 app.include_router(router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
+app.include_router(api_keys_router, prefix="/api/v1")
 
 
 @app.get(

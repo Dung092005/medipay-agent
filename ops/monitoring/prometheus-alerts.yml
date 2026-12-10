@@ -57,3 +57,33 @@ groups:
         annotations:
           summary: Retrieval error/timeout rate is above 2%
           runbook: ops/runbooks/restore.md
+
+      - alert: MediPayApiKeyAuthFailureSpike
+        expr: |
+          sum(rate(medipay_api_key_requests_total{outcome=~"invalid|revoked|expired|ip_rate_limited"}[5m]))
+            / clamp_min(sum(rate(medipay_api_key_requests_total[5m])), 1) > 0.20
+          and sum(rate(medipay_api_key_requests_total{outcome=~"invalid|revoked|expired|ip_rate_limited"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: ticket
+          service: medipay-api
+        annotations:
+          summary: API key 401/invalid failure ratio spike detected
+          runbook: ops/runbooks/secret-rotation.md
+
+      - alert: MediPayApiKeyQuotaOrForbiddenSpike
+        expr: |
+          (
+            sum(rate(medipay_api_key_requests_total{outcome=~"rate_limited|quota_exceeded"}[5m])) > 0.1
+          ) or (
+            sum(rate(medipay_http_requests_total{path=~"/api/v1/(chat.*|analyze|auth/.*)",status=~"401|403|429"}[5m]))
+              / clamp_min(sum(rate(medipay_http_requests_total{path=~"/api/v1/(chat.*|analyze|auth/.*)"}[5m])), 1) > 0.15
+            and sum(rate(medipay_http_requests_total{path=~"/api/v1/(chat.*|analyze|auth/.*)",status=~"401|403|429"}[5m])) > 0.1
+          )
+        for: 5m
+        labels:
+          severity: ticket
+          service: medipay-api
+        annotations:
+          summary: API key 401/403/429 rate spike detected
+          runbook: ops/runbooks/observability.md
