@@ -82,6 +82,7 @@ def verify_firebase_token(credentials: HTTPAuthorizationCredentials | None) -> d
         )
     _ensure_api_key_not_allowed(credentials)
     token = credentials.credentials
+    failure_reasons: list[str] = []
 
     # 1. Try Firebase Admin SDK if credentials are explicitly configured (or already initialized)
     try:
@@ -89,8 +90,8 @@ def verify_firebase_token(credentials: HTTPAuthorizationCredentials | None) -> d
             _ensure_firebase_initialized()
             decoded = fb_auth.verify_id_token(token)
             return decoded
-    except Exception:
-        pass
+    except Exception as exc:
+        failure_reasons.append(f"firebase_admin:{type(exc).__name__}")
 
     # 2. Cryptographic Firebase ID token verification (audience = firebase_project_id)
     try:
@@ -106,6 +107,7 @@ def verify_firebase_token(credentials: HTTPAuthorizationCredentials | None) -> d
                 token,
                 google_requests.Request(),
                 audience=firebase_project_id,
+                clock_skew_in_seconds=10,
             )
             sub = str(decoded.get("sub") or "")
             if sub:
@@ -116,8 +118,8 @@ def verify_firebase_token(credentials: HTTPAuthorizationCredentials | None) -> d
                     "name": decoded.get("name", ""),
                     "picture": decoded.get("picture", ""),
                 }
-    except Exception:
-        pass
+    except Exception as exc:
+        failure_reasons.append(f"firebase_id_token:{type(exc).__name__}:{exc}")
 
     # 3. Strict Google OAuth2 ID token verification (audience + issuer required)
     try:
@@ -127,13 +129,20 @@ def verify_firebase_token(credentials: HTTPAuthorizationCredentials | None) -> d
         from src.config import get_settings
 
         settings = get_settings()
-        google_client_id = settings.google_client_id.strip()
-        if google_client_id:
-            decoded = google_id_token.verify_oauth2_token(
-                token,
-                google_requests.Request(),
-                audience=google_client_id,
-            )
+        allowed_client_ids = [
+            cid.strip() for cid in settings.google_client_id.split(",") if cid.strip()
+        ]
+        for client_id in allowed_client_ids:
+            try:
+                decoded = google_id_token.verify_oauth2_token(
+                    token,
+                    google_requests.Request(),
+                    audience=client_id,
+                    clock_skew_in_seconds=10,
+                )
+            except Exception as exc:
+                failure_reasons.append(f"google_oauth:{type(exc).__name__}:{exc}")
+                continue
             issuer = str(decoded.get("iss") or "")
             sub = str(decoded.get("sub") or "")
             if issuer in _ALLOWED_GOOGLE_ISSUERS and sub:
@@ -144,10 +153,14 @@ def verify_firebase_token(credentials: HTTPAuthorizationCredentials | None) -> d
                     "name": decoded.get("name", ""),
                     "picture": decoded.get("picture", ""),
                 }
-    except Exception:
-        pass
+            failure_reasons.append("google_oauth:InvalidIssuerOrSub")
+    except Exception as exc:
+        failure_reasons.append(f"google_oauth_setup:{type(exc).__name__}")
 
-    logger.warning("Token verification failed for incoming request")
+    logger.warning(
+        "Token verification failed for incoming request (%s)",
+        "; ".join(failure_reasons) or "no_verifier_configured",
+    )
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not verify authorization token",

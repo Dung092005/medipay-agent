@@ -36,7 +36,7 @@ export default function DevelopersPage() {
 }
 
 function DeveloperConsole() {
-  const { user, authBypass } = useAuth();
+  const { user, authBypass, signInWithGoogle } = useAuth();
   const base = useMemo(() => getApiUrl(), []);
   const docs = `${base}/docs`;
 
@@ -52,6 +52,8 @@ function DeveloperConsole() {
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [needsReauth, setNeedsReauth] = useState(false);
+  const [reauthing, setReauthing] = useState(false);
   const [notice, setNotice] = useState("");
   const [tab, setTab] = useState<SampleTab>("curl");
   const [confirm, setConfirm] = useState<KeyRecord | null>(null);
@@ -90,12 +92,15 @@ function DeveloperConsole() {
       if (!response.ok) {
         const data = (await response.json().catch(() => null)) as { message?: string } | null;
         if (response.status === 401) {
+          setNeedsReauth(true);
           throw new Error(
-            data?.message || "Phiên đăng nhập đã hết hạn. Vui lòng đăng xuất và đăng nhập lại.",
+            "Phiên đăng nhập Google đã hết hạn hoặc không hợp lệ. Vui lòng bấm Đăng nhập lại bằng Google bên dưới.",
           );
         }
+        setNeedsReauth(false);
         throw new Error(data?.message || `Lỗi máy chủ (HTTP ${response.status})`);
       }
+      setNeedsReauth(false);
       if (response.status === 204) {
         return undefined as T;
       }
@@ -297,9 +302,36 @@ function DeveloperConsole() {
         </div>
 
         {error ? (
-          <p role="alert" className={styles.error}>
-            {error}
-          </p>
+          <div role="alert" className={styles.error}>
+            <p style={{ margin: 0, color: "inherit" }}>{error}</p>
+            {needsReauth ? (
+              <div className={styles.actions} style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className={styles.primary}
+                  disabled={reauthing}
+                  onClick={async () => {
+                    setReauthing(true);
+                    try {
+                      await signInWithGoogle();
+                      setError("");
+                      setNeedsReauth(false);
+                    } catch (err) {
+                      setError(
+                        err instanceof Error
+                          ? err.message
+                          : "Đăng nhập lại không thành công.",
+                      );
+                    } finally {
+                      setReauthing(false);
+                    }
+                  }}
+                >
+                  {reauthing ? "Đang mở Google..." : "Đăng nhập lại bằng Google"}
+                </button>
+              </div>
+            ) : null}
+          </div>
         ) : null}
         {notice ? (
           <p role="status" className={styles.status}>

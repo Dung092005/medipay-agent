@@ -383,3 +383,55 @@ async def test_developer_routes_end_to_end(client):
     finally:
         app.dependency_overrides[get_current_user] = _test_user
     assert me_resp.status_code == 403
+
+
+def test_verify_firebase_token_accepts_comma_separated_google_client_ids(monkeypatch):
+    from google.oauth2 import id_token as google_id_token
+
+    from src.config import get_settings
+
+    monkeypatch.setenv(
+        "GOOGLE_CLIENT_ID",
+        "client-a.apps.googleusercontent.com, client-b.apps.googleusercontent.com",
+    )
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "")
+    get_settings.cache_clear()
+
+    seen_audiences: list[str] = []
+
+    def fake_verify(token, _req, audience=None, clock_skew_in_seconds=0):
+        del token, clock_skew_in_seconds
+        seen_audiences.append(audience)
+        if audience == "client-b.apps.googleusercontent.com":
+            return {
+                "sub": "google-sub-2",
+                "email": "user@example.com",
+                "email_verified": True,
+                "name": "User Two",
+                "picture": "",
+                "iss": "https://accounts.google.com",
+            }
+        raise ValueError("Wrong recipient")
+
+    try:
+        with patch.object(google_id_token, "verify_oauth2_token", side_effect=fake_verify):
+            user = verify_firebase_token(
+                HTTPAuthorizationCredentials(scheme="Bearer", credentials="fake-google-id-token")
+            )
+        assert user["uid"] == "google-sub-2"
+        assert seen_audiences == [
+            "client-a.apps.googleusercontent.com",
+            "client-b.apps.googleusercontent.com",
+        ]
+
+        # Reject unlisted audience
+        with (
+            patch.object(google_id_token, "verify_oauth2_token", side_effect=ValueError("Wrong recipient")),
+            pytest.raises(HTTPException) as exc,
+        ):
+            verify_firebase_token(
+                HTTPAuthorizationCredentials(scheme="Bearer", credentials="bad-aud-token")
+            )
+        assert exc.value.status_code == 401
+    finally:
+        get_settings.cache_clear()

@@ -106,8 +106,11 @@ class Settings(BaseSettings):
     # Firebase Admin SDK & token verification
     firebase_service_account_json: str = ""
     firebase_project_id: str = "ai-thuc-chien-880e1"
-    # Audience for the web client's direct Google sign-in fallback.
-    google_client_id: str = "419992923844-mfdcpr3l6bm4rs7bmd57m8lq7jr8lvgs.apps.googleusercontent.com"
+    # Audience(s) for the web client's direct Google sign-in fallback (comma-separated).
+    google_client_id: str = (
+        "325810411037-k8dn6iejobhf3da52fbrram55ndbt0t0.apps.googleusercontent.com,"
+        "419992923844-mfdcpr3l6bm4rs7bmd57m8lq7jr8lvgs.apps.googleusercontent.com"
+    )
 
     # Developer API keys (OpenAI/Gemini-style programmatic access)
     api_key_hash_pepper: str = ""
