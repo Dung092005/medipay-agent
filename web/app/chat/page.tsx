@@ -92,32 +92,32 @@ const topicCards = [
   {
     eyebrow: "Quyền lợi dài hạn",
     title: "BHYT 5 năm liên tục",
-    description: "Điều kiện và quyền lợi khi cùng chi trả vượt mức quy định.",
-    question: "Quyền lợi BHYT 5 năm liên tục được tính như thế nào?",
+    description: "Điều kiện đủ 5 năm, vượt 6 tháng lương cơ sở và thủ tục miễn cùng chi trả.",
+    question: "Quyền lợi BHYT 5 năm liên tục và điều kiện miễn cùng chi trả được tính như thế nào?",
     icon: "shield" as const,
     tone: "mint",
   },
   {
-    eyebrow: "Mức đóng",
-    title: "Đóng bao nhiêu, ai hỗ trợ?",
-    description: "Tra cứu mức đóng theo nhóm hộ gia đình, học sinh và người lao động.",
-    question: "Mức đóng BHYT hiện nay và mức hỗ trợ theo từng nhóm là bao nhiêu?",
+    eyebrow: "Mức đóng & hỗ trợ",
+    title: "Mức đóng hộ gia đình",
+    description: "Công thức giảm trừ thành viên hộ gia đình, HSSV và mức hỗ trợ ngân sách.",
+    question: "Mức đóng BHYT hộ gia đình hiện nay và mức hỗ trợ từ ngân sách theo từng nhóm là bao nhiêu?",
     icon: "document" as const,
     tone: "sky",
   },
   {
-    eyebrow: "Thủ tục khám chữa bệnh",
-    title: "Chuyển tuyến đúng quy trình",
-    description: "Hồ sơ cần có, thời hạn giấy chuyển tuyến và nơi tiếp nhận.",
-    question: "Thủ tục chuyển tuyến khám chữa bệnh BHYT gồm những gì?",
+    eyebrow: "Quy định mới 2026",
+    title: "Thông tuyến & khám trái tuyến",
+    description: "Mức hưởng nội trú, ngoại trú theo cấp KCB mới của Luật 51/2024/QH15.",
+    question: "Mức hưởng BHYT khi đi khám trái tuyến theo Luật BHYT sửa đổi 51/2024/QH15 năm 2026 như thế nào?",
     icon: "arrow" as const,
     tone: "blue",
   },
   {
-    eyebrow: "Phạm vi hưởng",
-    title: "Khám trái tuyến",
-    description: "Hiểu mức hưởng nội trú, ngoại trú theo từng tuyến điều trị.",
-    question: "Mức hưởng BHYT khi đi khám trái tuyến năm 2026 như thế nào?",
+    eyebrow: "Địa phương · 63 tỉnh",
+    title: "Chính sách BHYT Hà Nội",
+    description: "Nghị quyết HĐND hỗ trợ mức đóng BHYT đặc thù và biểu giá dịch vụ tại Hà Nội.",
+    question: "Chính sách hỗ trợ mức đóng BHYT của thành phố Hà Nội hiện hành áp dụng cho những đối tượng nào?",
     icon: "book" as const,
     tone: "amber",
   },
@@ -187,6 +187,16 @@ export default function HomePage() {
     }
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const prefilled = params.get("q")?.trim();
+    if (!prefilled) return;
+    setQuestion(prefilled);
+    window.history.replaceState(null, "", "/chat");
+    window.setTimeout(() => inputRef.current?.focus(), 60);
+  }, []);
+
   function toggleSidebar() {
     if (window.matchMedia("(max-width: 820px)").matches) {
       setSidebarCollapsed(false);
@@ -198,6 +208,8 @@ export default function HomePage() {
 
   const activeMessage = messages.find((message) => message.id === activeMessageId && message.role === "assistant");
   const activeEvidence = (activeMessage?.citations ?? []).map((citation, index) => ({ ...citation, evidenceId: `${activeMessage?.id ?? "active"}-${index}` }));
+  const latestCitationCount =
+    (activeMessage ?? [...messages].reverse().find((message) => message.role === "assistant" && message.citations?.length))?.citations?.length ?? 0;
 
   const openConversation = useCallback(async (conversationId: string, uidOverride?: string) => {
     const uid = uidOverride ?? currentUid;
@@ -544,10 +556,14 @@ export default function HomePage() {
 
       <aside className="bhyt-app-rail" aria-label="Điều hướng ứng dụng">
         <nav>
-          <a className="bhyt-rail-item is-active" href="#main-chat" aria-label="Trang chính" title="Trang chính"><Icon name="home" /></a>
+          <Link className="bhyt-rail-item" href="/" aria-label="Trang giới thiệu" title="Trang giới thiệu"><Icon name="home" /></Link>
+          <a className="bhyt-rail-item is-active" href="#main-chat" aria-label="Trợ lý tra cứu" title="Trợ lý tra cứu"><Icon name="chat" /></a>
           <button className="bhyt-rail-item" type="button" aria-label="Chủ đề BHYT" title="Chủ đề BHYT" onClick={() => document.getElementById("bhyt-sidebar-topics")?.scrollIntoView({ behavior: "smooth" })}><Icon name="book" /></button>
           <button className="bhyt-rail-item" type="button" aria-label="Tra cứu gần đây" title="Tra cứu gần đây" onClick={() => document.getElementById("bhyt-sidebar-recents")?.scrollIntoView({ behavior: "smooth" })}><Icon name="history" /></button>
           <Link className="bhyt-rail-item" href="/developers" aria-label="Lấy API Key" title="Lấy API Key"><Icon name="key" /></Link>
+          {user?.role === "admin" ? (
+            <Link className="bhyt-rail-item" href="/admin/review" aria-label="Cổng quản trị" title="Cổng quản trị"><Icon name="shield" /></Link>
+          ) : null}
           <button className="bhyt-rail-item" type="button" aria-label="Trợ giúp" title="Trợ giúp" onClick={() => inputRef.current?.focus()}><Icon name="help" /></button>
         </nav>
         <div className="bhyt-rail-account">
@@ -585,10 +601,10 @@ export default function HomePage() {
 
       <aside id="bhyt-sidebar" className={`bhyt-sidebar${mobileMenuOpen ? " is-mobile-open" : ""}`} aria-label="Điều hướng chính" aria-hidden={sidebarCollapsed}>
         <div className="bhyt-brand-row">
-          <a className="bhyt-brand" href="#main-chat" aria-label="MediPay - Trang tra cứu">
+          <Link className="bhyt-brand" href="/" aria-label="MediPay - Về trang chủ">
             <img className="bhyt-brand-wordmark" src="/brand/medipay-wordmark.png" alt="" />
             <img className="bhyt-brand-mark-logo" src="/brand/medipay-mark.png" alt="" />
-          </a>
+          </Link>
         </div>
 
         <button className="bhyt-new-chat-sidebar" type="button" onClick={createNewChat} disabled={loading}>
@@ -678,8 +694,15 @@ export default function HomePage() {
         <header className="bhyt-chat-header">
           <div className="bhyt-mode-tabs" role="group" aria-label="Chế độ xem">
             <button className={!evidenceOpen ? "is-active" : ""} type="button" aria-pressed={!evidenceOpen} onClick={() => setEvidenceOpen(false)}>Chat</button>
-            <button className={evidenceOpen ? "is-active" : ""} type="button" aria-pressed={evidenceOpen} onClick={openSources}>Nguồn</button>
+            <button className={evidenceOpen ? "is-active" : ""} type="button" aria-pressed={evidenceOpen} onClick={openSources}>
+              Nguồn
+              {latestCitationCount > 0 ? <span className="bhyt-tab-count">{latestCitationCount}</span> : null}
+            </button>
           </div>
+          <span className="bhyt-header-badge" aria-label="Kho dữ liệu hoạt động">
+            <i aria-hidden="true" />
+            319 văn bản · GraphRAG
+          </span>
         </header>
 
         <div className="bhyt-chat-viewport" ref={streamRef} aria-live="polite">
@@ -710,17 +733,45 @@ export default function HomePage() {
             </div>
           ) : (
             <div className="bhyt-empty-state">
-              {error ? <div className="bhyt-error" role="alert">{error}</div> : <h1>Bạn muốn tra cứu điều gì?</h1>}
+              <div className="bhyt-empty-welcome">
+                <span className="bhyt-welcome-pill">
+                  <Icon name="shield" />
+                  Hybrid GraphRAG · 319 văn bản BHYT hiện hành
+                </span>
+                <h1>Bạn muốn tra cứu quyền lợi BHYT nào?</h1>
+                <p className="bhyt-welcome-subtitle">
+                  Đặt câu hỏi bằng ngôn ngữ đời thường — mọi câu trả lời đều bám văn bản còn hiệu lực và cho phép mở nguồn gốc đối chiếu ngay.
+                </p>
+                {error ? <div className="bhyt-error" role="alert">{error}</div> : null}
+                <div className="bhyt-empty-prompts">
+                  {topicCards.map((item) => (
+                    <button className="bhyt-prompt-card" key={item.title} type="button" onClick={() => chooseTopic(item.question)}>
+                      <span className="bhyt-prompt-icon" aria-hidden="true"><Icon name={item.icon} /></span>
+                      <span className="bhyt-prompt-copy">
+                        <small>{item.eyebrow}</small>
+                        <strong>{item.title}</strong>
+                        <span>{item.description}</span>
+                      </span>
+                      <span className="bhyt-prompt-arrow" aria-hidden="true">↗</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
         </div>
 
-        <form className="bhyt-composer" onSubmit={submitQuestion}>
-          <Icon name="search" />
-          <input ref={inputRef} aria-label="Nhập câu hỏi về bảo hiểm y tế" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Hỏi về quyền lợi, mức đóng hoặc thủ tục BHYT..." disabled={loading} />
-          <span className="bhyt-composer-hint">Enter</span>
-          <button type={loading ? "button" : "submit"} aria-label={loading ? "Hủy tra cứu" : "Gửi câu hỏi"} onClick={loading ? cancelRequest : undefined} disabled={!loading && !question.trim()}>{loading ? "Hủy" : "Gửi câu hỏi"}<Icon name={loading ? "close" : "arrow"} /></button>
-        </form>
+        <div className="bhyt-composer-dock">
+          <form className="bhyt-composer" onSubmit={submitQuestion}>
+            <Icon name="search" />
+            <input ref={inputRef} aria-label="Nhập câu hỏi về bảo hiểm y tế" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Hỏi về quyền lợi, mức đóng hoặc thủ tục BHYT..." disabled={loading} />
+            <span className="bhyt-composer-hint">Enter</span>
+            <button type={loading ? "button" : "submit"} aria-label={loading ? "Hủy tra cứu" : "Gửi câu hỏi"} onClick={loading ? cancelRequest : undefined} disabled={!loading && !question.trim()}>{loading ? "Hủy" : "Gửi câu hỏi"}<Icon name={loading ? "close" : "arrow"} /></button>
+          </form>
+          <p className="bhyt-composer-note">
+            Thông tin tham khảo pháp luật BHYT · Bấm <strong>Nguồn</strong> dưới mỗi câu trả lời để đối chiếu văn bản gốc.
+          </p>
+        </div>
       </section>
 
       <button className={`bhyt-drawer-backdrop${evidenceOpen ? " is-visible" : ""}`} type="button" aria-label="Đóng nguồn trích dẫn" tabIndex={evidenceOpen ? 0 : -1} onClick={() => setEvidenceOpen(false)} />
@@ -785,6 +836,8 @@ function LoadingMessage({ stage, onCancel }: { stage: string; onCancel: () => vo
   const labels: Record<string, string> = {
     started: "Đang khởi động truy vấn...",
     retrieve_vectors: "Đang tìm văn bản liên quan...",
+    expand_graph: "Đang duyệt đồ thị quan hệ Neo4j...",
+    rerank: "Đang xếp hạng theo thứ bậc hiệu lực...",
     assemble_context: "Đang tổng hợp căn cứ...",
     verify_evidence: "Đang kiểm tra nguồn...",
     generate: "Đang soạn câu trả lời...",

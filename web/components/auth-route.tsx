@@ -11,7 +11,13 @@ export function AuthRoute({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!loading && !user) {
-      router.replace("/login");
+      const next =
+        typeof window !== "undefined"
+          ? `${window.location.pathname}${window.location.search}`
+          : "";
+      const isSafeInternal =
+        next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/login");
+      router.replace(isSafeInternal ? `/login?next=${encodeURIComponent(next)}` : "/login");
     }
   }, [user, loading, router]);
 
