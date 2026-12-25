@@ -337,13 +337,11 @@ class VbplIngestService:
                         INSERT INTO public.documents (
                             dataset_id, id, title, is_external, content_text, text_sha256,
                             content_available, raw_html, raw_html_sha256, raw_html_encoding,
-                            categories, facets, payload, signature_normalized, document_search_vector
+                            categories, facets, payload
                         ) VALUES (
                             :dataset_id, :id, :title, false, :content_text, :text_sha256,
                             true, :raw_html, :raw_html_sha256, 'utf-8',
-                            :categories, CAST(:facets AS jsonb), CAST(:payload AS jsonb),
-                            NULLIF(:sig_norm, ''),
-                            to_tsvector('simple', coalesce(:title, '') || ' ' || coalesce(:so_ky_hieu, ''))
+                            :categories, CAST(:facets AS jsonb), CAST(:payload AS jsonb)
                         )
                         ON CONFLICT (dataset_id, id) DO UPDATE SET
                             title = EXCLUDED.title,
@@ -353,8 +351,6 @@ class VbplIngestService:
                             raw_html = EXCLUDED.raw_html,
                             raw_html_sha256 = EXCLUDED.raw_html_sha256,
                             payload = EXCLUDED.payload,
-                            signature_normalized = EXCLUDED.signature_normalized,
-                            document_search_vector = EXCLUDED.document_search_vector,
                             is_external = false
                         """
                     ),
@@ -362,8 +358,6 @@ class VbplIngestService:
                         "dataset_id": dataset_id,
                         "id": doc_id,
                         "title": title,
-                        "so_ky_hieu": so_ky_hieu,
-                        "sig_norm": sig_norm,
                         "content_text": content_text,
                         "text_sha256": content_text_sha256,
                         "raw_html": content_html,
