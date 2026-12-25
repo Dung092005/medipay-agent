@@ -190,7 +190,7 @@ app.add_middleware(
     allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Request-ID", "Authorization", "X-API-Key", "Idempotency-Key"],
+    allow_headers=["Content-Type", "X-Request-ID", "Authorization", "X-API-Key", "Idempotency-Key", "X-VBPL-Sync-Token"],
     expose_headers=["X-Request-ID", "Retry-After"],
 )
 

@@ -119,10 +119,11 @@ class Settings(BaseSettings):
     developer_global_daily_limit: int = Field(default=500, ge=0, le=1_000_000)
 
     # VBPL auto-update discovery, session cache, and scheduled ingest
-    vbpl_discovery_ttl_seconds: int = Field(default=86_400, ge=60, le=604_800)
+    vbpl_discovery_ttl_seconds: int = Field(default=604_800, ge=60, le=2_592_000)
     vbpl_session_ttl_seconds: int = Field(default=43_200, ge=300, le=604_800)
     vbpl_sync_ttl_seconds: int = Field(default=3_600, ge=60, le=86_400)
     vbpl_daily_auto_ingest_limit: int = Field(default=5, ge=1, le=20)
+    vbpl_sync_token: str = ""
 
     @property
     def embeddings_configured(self) -> bool:

@@ -181,3 +181,130 @@ async def test_vbpl_admin_routes_reject_non_admin(client) -> None:
         assert res2.status_code == 403
     finally:
         app.dependency_overrides.pop(require_admin, None)
+
+
+@pytest.mark.asyncio
+async def test_vbpl_push_endpoints_sync_token_auth(client, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "src.api.vbpl_routes.get_settings",
+        lambda: SimpleNamespace(vbpl_sync_token="secret-sync-token-123"),
+    )
+
+    sample_item = {
+        "doc_id": "uuid-2026-1",
+        "title": "Nghị quyết hỗ trợ mức đóng BHYT năm 2026",
+        "so_ky_hieu": "115/2026/NQ-HĐND",
+        "issue_date": "2026-12-20T00:00:00",
+        "issuing_body": "HĐND Thành phố Hà Nội",
+        "doc_type": "Nghị quyết",
+        "legal_status": "Còn hiệu lực",
+        "summary": "",
+        "is_health_related": True,
+        "ingestion_status": "not_imported",
+    }
+
+    # Missing token & no JWT -> 401/403
+    missing = await client.post("/api/v1/auth/admin/vbpl/discovery/push", json={"items": [sample_item]})
+    assert missing.status_code in (401, 403)
+
+    # Wrong token -> 403
+    wrong = await client.post(
+        "/api/v1/auth/admin/vbpl/discovery/push",
+        headers={"X-VBPL-Sync-Token": "wrong-token"},
+        json={"items": [sample_item]},
+    )
+    assert wrong.status_code == 403
+
+    # Valid token -> 200 on /discovery/push
+    with patch(
+        "src.api.vbpl_routes.VbplSyncService.store_pushed_discovery",
+        new=AsyncMock(
+            return_value={
+                "items": [sample_item],
+                "last_synced_at": datetime.now(UTC),
+                "stale": False,
+                "refresh_status": "succeeded",
+                "query": "",
+            }
+        ),
+    ):
+        ok_push = await client.post(
+            "/api/v1/auth/admin/vbpl/discovery/push",
+            headers={"X-VBPL-Sync-Token": "secret-sync-token-123"},
+            json={"items": [sample_item]},
+        )
+        assert ok_push.status_code == 200
+        assert len(ok_push.json()["items"]) == 1
+
+    # Valid token -> 202 on /ingest-payload
+    with (
+        patch(
+            "src.api.vbpl_routes.VbplJobService.create_job_with_payloads",
+            new=AsyncMock(
+                return_value={
+                    "job_id": "00000000-0000-0000-0000-000000000001",
+                    "dataset_id": "snapshot-5dfc6bb64d046a1c",
+                    "status": "queued",
+                }
+            ),
+        ),
+        patch("src.api.vbpl_routes._schedule_job"),
+    ):
+        ok_ingest = await client.post(
+            "/api/v1/auth/admin/vbpl/ingest-payload",
+            headers={"X-VBPL-Sync-Token": "secret-sync-token-123"},
+            json={
+                "trigger": "daily",
+                "documents": [
+                    {
+                        "doc_id": "uuid-2026-1",
+                        "title": "Nghị quyết BHYT",
+                        "doc_num": "115/2026/NQ-HĐND",
+                        "content_html": "<p>Nội dung văn bản</p>",
+                        "references": [],
+                    }
+                ],
+            },
+        )
+        assert ok_ingest.status_code == 202
+        assert ok_ingest.json()["job_id"] == "00000000-0000-0000-0000-000000000001"
+
+
+@pytest.mark.asyncio
+async def test_vbpl_job_poll_allows_sync_token(client, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "src.api.vbpl_routes.get_settings",
+        lambda: SimpleNamespace(vbpl_sync_token="secret-sync-token-123"),
+    )
+    now = datetime.now(UTC)
+    with patch(
+        "src.api.vbpl_routes.VbplJobService.get_job",
+        new=AsyncMock(
+            return_value={
+                "job_id": "00000000-0000-0000-0000-000000000001",
+                "dataset_id": "snapshot-5dfc6bb64d046a1c",
+                "status": "succeeded",
+                "requested_by": "vn-collector",
+                "trigger": "daily",
+                "total_items": 1,
+                "succeeded_items": 1,
+                "failed_items": 0,
+                "error": "",
+                "poll_url": "/api/v1/auth/admin/vbpl/jobs/00000000-0000-0000-0000-000000000001",
+                "created_at": now,
+                "started_at": now,
+                "finished_at": now,
+                "items": [],
+            }
+        ),
+    ):
+        res = await client.get(
+            "/api/v1/auth/admin/vbpl/jobs/00000000-0000-0000-0000-000000000001",
+            headers={"X-VBPL-Sync-Token": "secret-sync-token-123"},
+        )
+        assert res.status_code == 200
+        assert res.json()["status"] == "succeeded"

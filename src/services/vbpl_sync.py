@@ -248,6 +248,58 @@ class VbplSyncService:
         }
 
     @classmethod
+    async def store_pushed_discovery(cls, items: list[dict[str, Any]]) -> dict[str, Any]:
+        """Store discovery records pushed by a Vietnam-IP collector into Redis."""
+        deduped: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for raw in items[:100]:
+            if not isinstance(raw, dict):
+                continue
+            doc_id = str(raw.get("doc_id") or raw.get("id") or "").strip()
+            if not doc_id or doc_id in seen:
+                continue
+            seen.add(doc_id)
+            doc_num = str(raw.get("so_ky_hieu") or raw.get("docNum") or "")
+            issuing_body = str(raw.get("issuing_body") or raw.get("agencyName") or "")
+            summary = str(raw.get("summary") or raw.get("docAbs") or "")
+            title = str(raw.get("title") or "")
+            is_health = bool(raw.get("is_health_related")) or _health_related(
+                {
+                    "title": title,
+                    "summary": summary,
+                    "docNum": doc_num,
+                    "agencyName": issuing_body,
+                }
+            )
+            deduped.append(
+                {
+                    "doc_id": doc_id,
+                    "title": title,
+                    "so_ky_hieu": doc_num,
+                    "issue_date": str(raw.get("issue_date") or raw.get("issueDate") or ""),
+                    "issuing_body": issuing_body,
+                    "doc_type": str(raw.get("doc_type") or ""),
+                    "legal_status": str(raw.get("legal_status") or ""),
+                    "summary": summary,
+                    "is_health_related": is_health,
+                    "ingestion_status": "not_imported",
+                }
+            )
+        enriched = await enrich_ingestion_status(deduped)
+        synced_at = _now().isoformat()
+        payload = {
+            "items": enriched,
+            "last_synced_at": synced_at,
+            "stale": False,
+            "refresh_status": "succeeded",
+        }
+        await VbplCache.set_discovery(payload)
+        return {
+            **payload,
+            "query": "",
+        }
+
+    @classmethod
     async def get_status(cls, refresh_id: str) -> dict[str, Any] | None:
         value = await VbplCache.get_sync(refresh_id)
         return value if isinstance(value, dict) else None

@@ -98,6 +98,107 @@ class VbplJobService:
         return await cls.get_job(str(job_id))
 
     @classmethod
+    async def create_job_with_payloads(
+        cls,
+        documents: list[dict[str, Any]],
+        *,
+        requested_by: str = "vn-collector",
+        request_id: str = "",
+        idempotency_key: str = "",
+        trigger: str = "daily",
+    ) -> dict[str, Any]:
+        """Create a durable ingest job pre-populated with full VBPL detail payloads."""
+        normalized_docs: list[tuple[str, dict[str, Any]]] = []
+        seen: set[str] = set()
+        for raw in documents:
+            doc_id = str(raw.get("doc_id") or raw.get("id") or "").strip()
+            if not doc_id or doc_id in seen:
+                continue
+            seen.add(doc_id)
+            detail = {
+                "id": doc_id,
+                "title": str(raw.get("title") or ""),
+                "doc_num": str(raw.get("doc_num") or ""),
+                "doc_type": str(raw.get("doc_type") or ""),
+                "doc_type_code": str(raw.get("doc_type_code") or ""),
+                "issue_date": str(raw.get("issue_date") or ""),
+                "effective_from": str(raw.get("effective_from") or ""),
+                "effective_to": raw.get("effective_to"),
+                "public_date": str(raw.get("public_date") or ""),
+                "legal_status": str(raw.get("legal_status") or ""),
+                "legal_status_code": str(raw.get("legal_status_code") or ""),
+                "issuing_body": str(raw.get("issuing_body") or ""),
+                "content_html": str(raw.get("content_html") or ""),
+                "references": list(raw.get("references") or []),
+            }
+            normalized_docs.append((doc_id, detail))
+        if not normalized_docs:
+            raise ValueError("At least one document payload is required")
+
+        unique_ids = [doc_id for doc_id, _ in normalized_docs]
+        key = _job_key(unique_ids, requested_by, idempotency_key)
+        async with session_scope() as session:
+            dataset_id = await session.scalar(
+                text("SELECT active_dataset_id FROM public.dataset_state WHERE singleton = true")
+            )
+            if not dataset_id:
+                raise RuntimeError("No active dataset is configured")
+
+            job_id = uuid.uuid4()
+            inserted = await session.execute(
+                text(
+                    """
+                    INSERT INTO public.vbpl_ingest_jobs
+                        (job_id, dataset_id, idempotency_key, requested_by, trigger, total_items, request_id)
+                    VALUES (:job_id, :dataset_id, :idempotency_key, :requested_by, :trigger, :total_items, :request_id)
+                    ON CONFLICT (idempotency_key) DO NOTHING
+                    RETURNING job_id
+                    """
+                ),
+                {
+                    "job_id": job_id,
+                    "dataset_id": str(dataset_id),
+                    "idempotency_key": key,
+                    "requested_by": requested_by[:255],
+                    "trigger": trigger,
+                    "total_items": len(normalized_docs),
+                    "request_id": request_id[:128],
+                },
+            )
+            inserted_id = inserted.scalar_one_or_none()
+            if inserted_id is None:
+                existing_id = await session.scalar(
+                    text("SELECT job_id FROM public.vbpl_ingest_jobs WHERE idempotency_key = :key"),
+                    {"key": key},
+                )
+                if existing_id is None:
+                    raise RuntimeError("VBPL idempotency record disappeared")
+                return await cls.get_job(str(existing_id), session=session)
+
+            for doc_id, detail in normalized_docs:
+                await session.execute(
+                    text(
+                        "INSERT INTO public.vbpl_ingest_items (job_id, doc_id, detail_payload) "
+                        "VALUES (:job_id, :doc_id, CAST(:payload AS jsonb))"
+                    ),
+                    {
+                        "job_id": job_id,
+                        "doc_id": doc_id,
+                        "payload": json.dumps(detail, ensure_ascii=False),
+                    },
+                )
+                for stage in STAGES:
+                    await session.execute(
+                        text(
+                            "INSERT INTO public.vbpl_ingest_stages (job_id, doc_id, stage) "
+                            "VALUES (:job_id, :doc_id, :stage)"
+                        ),
+                        {"job_id": job_id, "doc_id": doc_id, "stage": stage},
+                    )
+            await session.commit()
+        return await cls.get_job(str(job_id))
+
+    @classmethod
     async def list_recent_jobs(cls, limit: int = 10) -> list[dict[str, Any]]:
         bounded = max(1, min(int(limit), 30))
         async with session_scope() as session:
@@ -334,17 +435,45 @@ class VbplJobService:
 
     @classmethod
     async def _process_item(cls, job_id: str, doc_id: str) -> None:
-        detail = await VbplSessionManager.fetch_document_detail(doc_id)
+        detail: dict[str, Any] | None = None
         async with session_scope() as session:
-            await session.execute(
+            stored = await session.scalar(
                 text(
-                    "UPDATE public.vbpl_ingest_items "
-                    "SET detail_payload = CAST(:payload AS jsonb), current_stage = 'database', status = 'running' "
+                    "SELECT detail_payload FROM public.vbpl_ingest_items "
                     "WHERE job_id = CAST(:job_id AS uuid) AND doc_id = :doc_id"
                 ),
-                {"payload": json.dumps(detail, ensure_ascii=False), "job_id": str(job_id), "doc_id": doc_id},
+                {"job_id": str(job_id), "doc_id": doc_id},
             )
-            await session.commit()
+            if isinstance(stored, str):
+                try:
+                    stored = json.loads(stored)
+                except json.JSONDecodeError:
+                    stored = None
+            if isinstance(stored, dict) and str(stored.get("content_html") or "").strip():
+                detail = stored
+                await session.execute(
+                    text(
+                        "UPDATE public.vbpl_ingest_items "
+                        "SET current_stage = 'database', status = 'running' "
+                        "WHERE job_id = CAST(:job_id AS uuid) AND doc_id = :doc_id"
+                    ),
+                    {"job_id": str(job_id), "doc_id": doc_id},
+                )
+                await session.commit()
+
+        if detail is None:
+            detail = await VbplSessionManager.fetch_document_detail(doc_id)
+            async with session_scope() as session:
+                await session.execute(
+                    text(
+                        "UPDATE public.vbpl_ingest_items "
+                        "SET detail_payload = CAST(:payload AS jsonb), current_stage = 'database', status = 'running' "
+                        "WHERE job_id = CAST(:job_id AS uuid) AND doc_id = :doc_id"
+                    ),
+                    {"payload": json.dumps(detail, ensure_ascii=False), "job_id": str(job_id), "doc_id": doc_id},
+                )
+                await session.commit()
+
         result = await VbplIngestService.ingest_document(doc_id, detail)
         await cls._record_result(job_id, doc_id, result)
 

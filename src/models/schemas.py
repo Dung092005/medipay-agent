@@ -275,3 +275,37 @@ class VbplAutoUpdateResponse(ApiModel):
     job_id: str = ""
     poll_url: str = ""
     message: str = ""
+
+
+class VbplDiscoveryPushRequest(ApiModel):
+    items: list[VbplDiscoveryItem] = Field(..., max_length=100)
+
+
+class VbplIngestPayloadItem(ApiModel):
+    doc_id: str = Field(..., min_length=1, max_length=128)
+    title: str = ""
+    doc_num: str = ""
+    doc_type: str = ""
+    doc_type_code: str = ""
+    issue_date: str = ""
+    effective_from: str = ""
+    effective_to: str | None = None
+    public_date: str = ""
+    legal_status: str = ""
+    legal_status_code: str = ""
+    issuing_body: str = ""
+    content_html: str = Field(default="", max_length=5_000_000)
+    references: list[dict[str, Any]] = Field(default_factory=list)
+
+    @field_validator("doc_id")
+    @classmethod
+    def normalize_doc_id(cls, value: str) -> str:
+        cleaned = str(value).strip()
+        if not cleaned:
+            raise ValueError("doc_id must not be blank")
+        return cleaned
+
+
+class VbplIngestPayloadRequest(ApiModel):
+    documents: list[VbplIngestPayloadItem] = Field(..., min_length=1, max_length=10)
+    trigger: Literal["manual", "daily", "retry"] = "daily"
