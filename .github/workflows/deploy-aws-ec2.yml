@@ -1,0 +1,161 @@
+name: Deploy Backend to AWS EC2
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/**"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "requirements/**"
+      - "pyproject.toml"
+      - ".github/workflows/deploy-aws-ec2.yml"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-aws-ec2
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-southeast-1
+  EC2_INSTANCE_ID: i-0aa5211ca17d8b2ed
+  AWS_ROLE_ARN: arn:aws:iam::912010733229:role/medipay-github-ec2-deploy-role
+
+jobs:
+  deploy:
+    name: Build and deploy API on EC2
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python for syntax check
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check Python syntax
+        run: python3 -m compileall -q src
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy and verify via AWS SSM
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          read -r -d '' REMOTE_SCRIPT <<'EOS' || true
+          set -euo pipefail
+          cd /opt/medipay
+          COMPOSE="docker compose -f ops/aws/docker-compose.aws.yml --env-file .env.prod"
+
+          PREV_SHA="$(git rev-parse HEAD)"
+          echo "Previous commit: ${PREV_SHA:0:7}"
+
+          git fetch origin main
+          git pull --ff-only origin main
+          NEW_SHA="$(git rev-parse HEAD)"
+          echo "Target commit: ${NEW_SHA:0:7}"
+
+          echo "Building API image..."
+          ${COMPOSE} build api
+          echo "Restarting API container..."
+          ${COMPOSE} up -d api
+
+          echo "Checking https://api.medipay.tech/ready ..."
+          READY_OK=0
+          for attempt in $(seq 1 18); do
+            BODY="$(curl -fsS --max-time 8 https://api.medipay.tech/ready 2>/dev/null || true)"
+            if echo "${BODY}" | grep -q '"status":"ready"'; then
+              echo "Health check passed on attempt ${attempt}: ${BODY}"
+              READY_OK=1
+              break
+            fi
+            sleep 5
+          done
+
+          if [ "${READY_OK}" -eq 1 ]; then
+            docker image prune -f >/dev/null 2>&1 || true
+            echo "DEPLOY_SUCCESS ${PREV_SHA:0:7} -> ${NEW_SHA:0:7}"
+            exit 0
+          fi
+
+          echo "ERROR: /ready did not become healthy within 90s!" >&2
+          ${COMPOSE} logs --tail=80 api >&2 || true
+
+          if [ "${PREV_SHA}" != "${NEW_SHA}" ]; then
+            echo "Rolling back to ${PREV_SHA:0:7}..." >&2
+            git reset --hard "${PREV_SHA}"
+            ${COMPOSE} up -d --build api
+          fi
+          exit 1
+          EOS
+
+          SCRIPT_B64="$(printf '%s' "${REMOTE_SCRIPT}" | base64 -w0)"
+          PARAMS_JSON="$(python3 - "${SCRIPT_B64}" <<'PY'
+          import json, sys
+          b64 = sys.argv[1]
+          cmd = f"echo '{b64}' | base64 -d | sudo -u ubuntu -H bash -s"
+          print(json.dumps({"commands": [cmd]}))
+          PY
+          )"
+
+          COMMAND_ID="$(aws ssm send-command \
+            --region "${AWS_REGION}" \
+            --document-name "AWS-RunShellScript" \
+            --targets "Key=InstanceIds,Values=${EC2_INSTANCE_ID}" \
+            --timeout-seconds 300 \
+            --comment "GitHub Actions deploy ${GITHUB_SHA::7}" \
+            --parameters "${PARAMS_JSON}" \
+            --query "Command.CommandId" \
+            --output text)"
+
+          echo "SSM CommandId: ${COMMAND_ID}"
+
+          STATUS="Pending"
+          for attempt in $(seq 1 60); do
+            sleep 5
+            STATUS="$(aws ssm get-command-invocation \
+              --region "${AWS_REGION}" \
+              --command-id "${COMMAND_ID}" \
+              --instance-id "${EC2_INSTANCE_ID}" \
+              --query "Status" \
+              --output text 2>/dev/null || echo "Pending")"
+            if [[ "${STATUS}" =~ ^(Success|Failed|TimedOut|Cancelled)$ ]]; then
+              break
+            fi
+          done
+
+          echo "=== SSM STATUS: ${STATUS} ==="
+          aws ssm get-command-invocation \
+            --region "${AWS_REGION}" \
+            --command-id "${COMMAND_ID}" \
+            --instance-id "${EC2_INSTANCE_ID}" \
+            --query "StandardOutputContent" \
+            --output text || true
+
+          STDERR_CONTENT="$(aws ssm get-command-invocation \
+            --region "${AWS_REGION}" \
+            --command-id "${COMMAND_ID}" \
+            --instance-id "${EC2_INSTANCE_ID}" \
+            --query "StandardErrorContent" \
+            --output text || true)"
+          if [ -n "${STDERR_CONTENT}" ] && [ "${STDERR_CONTENT}" != "None" ]; then
+            echo "=== SSM STDERR ===" >&2
+            echo "${STDERR_CONTENT}" >&2
+          fi
+
+          if [ "${STATUS}" != "Success" ]; then
+            exit 1
+          fi
