@@ -18,10 +18,10 @@ type AdminAuthContextValue = {
 const AdminAuthContext = createContext<AdminAuthContextValue | null>(null);
 
 export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
-  const { user, loading, signInWithGoogle, signOut, isAdmin } = useAuth();
+  const { user, loading, signInWithGoogle, signOut, isAdmin, roleSynced } = useAuth();
 
   const isAuthenticated = !loading && !!user;
-  const isReady = !loading;
+  const isReady = !loading && (!user || roleSynced);
 
   const login = useCallback((username: string, password: string): LoginResult => {
     void username;

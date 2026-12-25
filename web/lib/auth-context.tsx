@@ -7,6 +7,7 @@ import {
   signOut as firebaseSignOut,
 } from "firebase/auth";
 import { auth, authBypassEnabled, firebaseConfigured, googleProvider } from "./firebase";
+import { getApiUrl } from "./api";
 
 export type UserRole = "admin" | "user";
 
@@ -31,12 +32,12 @@ type AuthContextValue = {
   signOut: () => Promise<void>;
   warmupServer: () => Promise<void>;
   isAdmin: boolean;
+  roleSynced: boolean;
   authBypass: boolean;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const GOOGLE_CLIENT_ID =
   process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
   "419992923844-mfdcpr3l6bm4rs7bmd57m8lq7jr8lvgs.apps.googleusercontent.com";
@@ -94,10 +95,12 @@ const LOCAL_GUEST: AuthUser = {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [roleSynced, setRoleSynced] = useState(false);
   const [serverStatus, setServerStatus] = useState<ServerStatus>("checking");
   const [warmupStep, setWarmupStep] = useState(1);
   const [warmupMessage, setWarmupMessage] = useState("Đang kết nối máy chủ dịch vụ...");
   const warmupActiveRef = useRef(false);
+  const lastSyncedRoleKeyRef = useRef<string>("");
 
   // 1. Initialize user from localStorage or Firebase
   useEffect(() => {
@@ -117,6 +120,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     if (authBypassEnabled) {
       setUser((prev) => prev || LOCAL_GUEST);
+      setRoleSynced(true);
       setLoading(false);
       return;
     }
@@ -154,6 +158,52 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // 1b. Always sync authoritative role from /api/v1/auth/me once per (uid, token) session
+  useEffect(() => {
+    if (authBypassEnabled) {
+      setRoleSynced(true);
+      return;
+    }
+    const uid = user?.uid ?? "";
+    const idToken = user?.idToken ?? "";
+    if (!uid || !idToken) {
+      lastSyncedRoleKeyRef.current = "";
+      setRoleSynced(true);
+      return;
+    }
+    const syncKey = `${uid}:${idToken}`;
+    if (lastSyncedRoleKeyRef.current === syncKey) {
+      setRoleSynced(true);
+      return;
+    }
+
+    let cancelled = false;
+    setRoleSynced(false);
+    void fetchUserRole(uid, idToken)
+      .then((serverRole) => {
+        if (cancelled) return;
+        lastSyncedRoleKeyRef.current = syncKey;
+        setUser((prev) => {
+          if (!prev || prev.uid !== uid || prev.idToken !== idToken) return prev;
+          if (prev.role === serverRole) return prev;
+          const updated: AuthUser = { ...prev, role: serverRole };
+          try {
+            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setRoleSynced(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid, user?.idToken]);
+
   // 2. Server Warmup Background Poller
   const warmupServer = useCallback(async () => {
     if (warmupActiveRef.current) return;
@@ -161,12 +211,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     setServerStatus("waking");
     setWarmupStep(1);
-    setWarmupMessage("Đang đánh thức máy chủ đám mây (Render Instance)...");
+    setWarmupMessage("Đang kết nối máy chủ MediPay...");
 
     const maxAttempts = 40; // up to 80s for cold start
     let attempt = 0;
 
     const poll = async () => {
+      const apiBase = getApiUrl();
       while (attempt < maxAttempts) {
         attempt++;
         try {
@@ -177,7 +228,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const controller = new AbortController();
           const timeoutId = setTimeout(() => controller.abort(), 4000);
 
-          const res = await fetch(`${API_URL}/health`, {
+          const res = await fetch(`${apiBase}/health`, {
             signal: controller.signal,
             cache: "no-store",
           }).catch(() => null);
@@ -186,7 +237,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
           if (res && (res.ok || res.status === 200)) {
             // Optionally pre-warm ready probe in background
-            fetch(`${API_URL}/ready`, { cache: "no-store" }).catch(() => {});
+            fetch(`${apiBase}/ready`, { cache: "no-store" }).catch(() => {});
             setWarmupStep(3);
             setWarmupMessage("Máy chủ và cơ sở tri thức đã sẵn sàng!");
             setServerStatus("ready");
@@ -251,6 +302,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     setUser(authUser);
+    setRoleSynced(false);
     setLoading(false);
     try {
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(authUser));
@@ -282,6 +334,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const syncedRole = await fetchUserRole(authUser.uid, authUser.idToken);
+    lastSyncedRoleKeyRef.current = `${authUser.uid}:${authUser.idToken}`;
     if (syncedRole !== authUser.role) {
       authUser = { ...authUser, role: syncedRole };
       setUser(authUser);
@@ -289,6 +342,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(authUser));
       } catch {}
     }
+    setRoleSynced(true);
 
     return authUser;
   }, []);
@@ -495,13 +549,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         resolve(Boolean(updated?.idToken));
       };
 
-      const completeWithStoredUser = (stored: AuthUser) => {
+      const completeWithStoredUser = async (stored: AuthUser) => {
         if (settled) return;
         settled = true;
         cleanup();
         try {
           popup.close();
         } catch {}
+        if (stored.idToken) {
+          setRoleSynced(false);
+          const syncedRole = await fetchUserRole(stored.uid, stored.idToken);
+          const updated: AuthUser = { ...stored, role: syncedRole };
+          lastSyncedRoleKeyRef.current = `${updated.uid}:${updated.idToken}`;
+          setUser(updated);
+          try {
+            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated));
+          } catch {}
+          setRoleSynced(true);
+          setLoading(false);
+          resolve(true);
+          return;
+        }
         setUser(stored);
         setLoading(false);
         resolve(true);
@@ -602,6 +670,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     setUser(authBypassEnabled ? LOCAL_GUEST : null);
+    lastSyncedRoleKeyRef.current = "";
+    setRoleSynced(authBypassEnabled);
   }, []);
 
   const isAdmin = user?.role === "admin";
@@ -617,9 +687,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signOut,
       warmupServer,
       isAdmin,
+      roleSynced,
       authBypass: authBypassEnabled,
     }),
-    [user, loading, serverStatus, warmupStep, warmupMessage, signInWithGoogle, signOut, warmupServer, isAdmin]
+    [user, loading, serverStatus, warmupStep, warmupMessage, signInWithGoogle, signOut, warmupServer, isAdmin, roleSynced]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -633,8 +704,9 @@ export function useAuth() {
 
 async function fetchUserRole(uid: string, idToken: string): Promise<UserRole> {
   if (!idToken) return "user";
+  const apiBase = getApiUrl();
   try {
-    const res = await fetch(`${API_URL}/api/v1/auth/me`, {
+    const res = await fetch(`${apiBase}/api/v1/auth/me`, {
       headers: { Authorization: `Bearer ${idToken}` },
     });
     if (res.ok) {
@@ -642,7 +714,7 @@ async function fetchUserRole(uid: string, idToken: string): Promise<UserRole> {
       return data.role || "user";
     }
     if (res.status === 404) {
-      const createRes = await fetch(`${API_URL}/api/v1/auth/register`, {
+      const createRes = await fetch(`${apiBase}/api/v1/auth/register`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${idToken}`,
