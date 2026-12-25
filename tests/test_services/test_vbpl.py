@@ -308,3 +308,127 @@ async def test_vbpl_job_poll_allows_sync_token(client, monkeypatch) -> None:
         )
         assert res.status_code == 200
         assert res.json()["status"] == "succeeded"
+
+
+def test_build_vbpl_review_record_populates_diff_chunks_entities_relations() -> None:
+    from src.services.vbpl_review import build_vbpl_review_record
+
+    detail = {
+        "id": "doc-2026-115",
+        "title": "Nghị quyết hỗ trợ mức đóng bảo hiểm y tế cho người cao tuổi tỉnh Gia Lai",
+        "doc_num": "115/2026/NQ-HĐND",
+        "doc_type": "Nghị quyết",
+        "issuing_body": "HĐND Tỉnh Gia Lai",
+        "issue_date": "2026-12-10T00:00:00",
+        "effective_from": "2026-12-20T00:00:00",
+        "legal_status": "Còn hiệu lực",
+        "content_html": "<p>Điều 1. Phạm vi điều chỉnh về hỗ trợ kinh phí mua thẻ bảo hiểm y tế.</p><p>Điều 2. Đối tượng áp dụng là người cao tuổi chưa có thẻ BHYT.</p>",
+        "references": [
+            {
+                "target_id": "51-2024",
+                "target_doc_num": "51/2024/QH15",
+                "target_title": "Luật Bảo hiểm y tế sửa đổi",
+                "reference_type_name": "CĂN_CỨ",
+            }
+        ],
+    }
+    record = build_vbpl_review_record(
+        "doc-2026-115",
+        detail,
+        {"status": "success", "chunks_count": 2},
+    )
+    assert record["review_id"] == "vbpl-doc-2026-115"
+    assert record["domain"] == "legal_document"
+    assert record["status"] == "pending"
+    assert 0.0 <= record["confidence"] <= 1.0
+    payload = record["payload"]
+    assert len(payload["files"]) == 2
+    assert len(payload["chunks"]) >= 1
+    assert len(payload["entities"]) >= 3
+    assert len(payload["relations"]) >= 3
+    assert "BHYT" in payload["flags"]
+
+
+@pytest.mark.asyncio
+async def test_vbpl_details_stage_auth_and_cache(client, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "src.api.vbpl_routes.get_settings",
+        lambda: SimpleNamespace(vbpl_sync_token="secret-sync-token-123"),
+    )
+    staged: dict[str, dict] = {}
+
+    async def _fake_set(doc_id: str, data: dict) -> None:
+        staged[doc_id] = data
+
+    monkeypatch.setattr("src.api.vbpl_routes.VbplCache.set_detail", _fake_set)
+
+    bad = await client.post(
+        "/api/v1/auth/admin/vbpl/details/stage",
+        headers={"X-VBPL-Sync-Token": "wrong"},
+        json={"documents": [{"doc_id": "d-1", "content_html": "<p>Test</p>"}]},
+    )
+    assert bad.status_code == 403
+
+    ok = await client.post(
+        "/api/v1/auth/admin/vbpl/details/stage",
+        headers={"X-VBPL-Sync-Token": "secret-sync-token-123"},
+        json={
+            "documents": [
+                {
+                    "doc_id": "d-1",
+                    "title": "Nghị quyết BHYT",
+                    "doc_num": "115/2026/NQ-HĐND",
+                    "content_html": "<p>Nội dung văn bản</p>",
+                    "references": [],
+                }
+            ]
+        },
+    )
+    assert ok.status_code == 200
+    assert ok.json()["staged"] == 1
+    assert "d-1" in staged
+
+
+@pytest.mark.asyncio
+async def test_search_live_falls_back_to_cached_discovery(monkeypatch) -> None:
+    from src.services.vbpl_session import VbplSessionError
+    from src.services.vbpl_sync import VbplSyncService
+
+    async def _fail_fetch(**_kwargs):
+        raise VbplSessionError("HTTP 403")
+
+    cached_items = [
+        {
+            "doc_id": "1",
+            "title": "Nghị quyết hỗ trợ BHYT tỉnh Gia Lai",
+            "so_ky_hieu": "115/2026/NQ-HĐND",
+            "issuing_body": "HĐND Tỉnh Gia Lai",
+            "summary": "",
+            "is_health_related": True,
+            "ingestion_status": "not_imported",
+        },
+        {
+            "doc_id": "2",
+            "title": "Quyết định quy hoạch giao thông",
+            "so_ky_hieu": "20/2026/QĐ-UBND",
+            "issuing_body": "UBND Tỉnh",
+            "summary": "",
+            "is_health_related": False,
+            "ingestion_status": "not_imported",
+        },
+    ]
+    monkeypatch.setattr("src.services.vbpl_sync.VbplSessionManager.fetch_with_fallback", _fail_fetch)
+    monkeypatch.setattr(
+        "src.services.vbpl_sync.VbplCache.get_discovery",
+        AsyncMock(return_value={"items": cached_items}),
+    )
+    monkeypatch.setattr(
+        "src.services.vbpl_sync.enrich_ingestion_status",
+        AsyncMock(side_effect=lambda rows: rows),
+    )
+
+    res = await VbplSyncService.search_live("gia lai")
+    assert len(res["items"]) == 1
+    assert res["items"][0]["doc_id"] == "1"

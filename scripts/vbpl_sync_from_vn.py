@@ -161,6 +161,47 @@ async def _run(args: argparse.Namespace) -> int:
                 f"bhyt={len(bhyt_items)}, unimported_bhyt={len(unimported_bhyt)}, "
                 f"last_synced_at={pushed.get('last_synced_at')}"
             )
+            if args.stage_details:
+                stage_limit = max(1, min(int(args.stage_limit), 30))
+                stage_candidates: list[str] = []
+                for item in unimported_bhyt + [
+                    row for row in discovered_items if row.get("ingestion_status") == "not_imported"
+                ]:
+                    doc_id = str(item.get("doc_id") or "").strip()
+                    if doc_id and doc_id not in stage_candidates:
+                        stage_candidates.append(doc_id)
+                    if len(stage_candidates) >= stage_limit:
+                        break
+                print(f"Staging full details for {len(stage_candidates)} unimported doc(s)...")
+                staged_docs: list[dict[str, Any]] = []
+                for doc_id in stage_candidates:
+                    try:
+                        detail = await VbplSessionManager.fetch_document_detail(doc_id)
+                    except Exception as exc:
+                        print(f"  WARN: failed to fetch {doc_id}: {exc}")
+                        continue
+                    if not str(detail.get("content_html") or "").strip():
+                        print(f"  WARN: skipping {doc_id} (empty content_html)")
+                        continue
+                    staged_docs.append(_build_detail_payload(doc_id, detail))
+                if staged_docs:
+                    stage_url = f"{api_url}/api/v1/auth/admin/vbpl/details/stage"
+                    stage_resp = await client.post(
+                        stage_url,
+                        headers=headers,
+                        json={"documents": staged_docs},
+                        timeout=120.0,
+                    )
+                    if stage_resp.status_code != 200:
+                        print(
+                            f"ERROR: detail staging failed with HTTP {stage_resp.status_code}: {stage_resp.text[:300]}",
+                            file=sys.stderr,
+                        )
+                        return 1
+                    stage_data = stage_resp.json()
+                    print(f"Details staged OK: staged={stage_data.get('staged', 0)}")
+                else:
+                    print("WARN: no documents with HTML content were staged.")
             if not args.auto_ingest:
                 return 0
             target_ids = [str(item["doc_id"]) for item in unimported_bhyt[:limit]]
@@ -213,6 +254,17 @@ def main() -> int:
     parser.add_argument("--api-url", default="", help=f"MediPay API base URL (default: {DEFAULT_API_URL})")
     parser.add_argument("--query", default="", help="Optional search keyword or doc number")
     parser.add_argument("--per-feed", type=int, default=15, help="Items per discovery feed (default: 15)")
+    parser.add_argument(
+        "--stage-details",
+        action="store_true",
+        help="Fetch and stage full HTML/references into API cache so web buttons work from AWS EC2",
+    )
+    parser.add_argument(
+        "--stage-limit",
+        type=int,
+        default=15,
+        help="Max unimported docs to stage with --stage-details (1-30, default: 15)",
+    )
     parser.add_argument(
         "--auto-ingest",
         action="store_true",

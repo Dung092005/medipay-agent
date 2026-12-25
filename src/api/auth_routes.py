@@ -222,7 +222,37 @@ async def list_review_queue(
             params,
         )
         rows = result.mappings().all()
-    return [ReviewQueueItem(**dict(row)) for row in rows]
+        review_ids = [str(row["review_id"]) for row in rows]
+        audit_by_review: dict[str, list[dict[str, Any]]] = {}
+        if review_ids:
+            audit_rows = (
+                await session.execute(
+                    text(
+                        "SELECT event_id, review_id, action, actor_uid, created_at, note "
+                        "FROM review_audit_events "
+                        "WHERE review_id = ANY(:ids) "
+                        "ORDER BY created_at"
+                    ),
+                    {"ids": review_ids},
+                )
+            ).mappings().all()
+            for item in audit_rows:
+                rid = str(item["review_id"])
+                audit_by_review.setdefault(rid, []).append(
+                    {
+                        "event_id": item["event_id"],
+                        "action": item["action"],
+                        "actor_uid": item["actor_uid"],
+                        "created_at": item["created_at"],
+                        "note": item["note"],
+                    }
+                )
+    items: list[ReviewQueueItem] = []
+    for row in rows:
+        data = dict(row)
+        data["audit"] = audit_by_review.get(str(row["review_id"]), [])
+        items.append(ReviewQueueItem(**data))
+    return items
 
 
 @router.get("/admin/reviews/{review_id}", response_model=ReviewQueueItem, tags=["Admin"])

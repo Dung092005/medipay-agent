@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import uuid
 from typing import Any
 
@@ -10,9 +11,13 @@ from sqlalchemy import text
 
 from src.config import get_settings
 from src.db.session import session_scope
+from src.services.vbpl_cache import VbplCache
 from src.services.vbpl_ingest import VbplIngestService
+from src.services.vbpl_review import create_vbpl_review_item
 from src.services.vbpl_session import VbplSessionManager
 from src.services.vbpl_sync import VbplSyncService
+
+logger = logging.getLogger(__name__)
 
 STAGES = ("database", "embedding", "relationships")
 
@@ -238,11 +243,19 @@ class VbplJobService:
                 "message": str(sync_result.get("error") or "Không thể đồng bộ nguồn VBPL"),
             }
         discovery = await VbplSyncService.cached_discovery()
-        candidates = [
+        raw_candidates = [
             str(item["doc_id"])
             for item in discovery.get("items") or []
             if item.get("is_health_related") and item.get("ingestion_status") == "not_imported"
-        ][:max_docs]
+        ]
+        staged_candidates: list[str] = []
+        unstaged_candidates: list[str] = []
+        for candidate_id in raw_candidates:
+            if await VbplCache.has_detail(candidate_id):
+                staged_candidates.append(candidate_id)
+            else:
+                unstaged_candidates.append(candidate_id)
+        candidates = (staged_candidates + unstaged_candidates)[:max_docs]
         if not candidates:
             return {
                 "status": "up_to_date",
@@ -462,7 +475,11 @@ class VbplJobService:
                 await session.commit()
 
         if detail is None:
-            detail = await VbplSessionManager.fetch_document_detail(doc_id)
+            staged = await VbplCache.get_detail(doc_id)
+            if isinstance(staged, dict) and str(staged.get("content_html") or "").strip():
+                detail = staged
+            else:
+                detail = await VbplSessionManager.fetch_document_detail(doc_id)
             async with session_scope() as session:
                 await session.execute(
                     text(
@@ -476,6 +493,11 @@ class VbplJobService:
 
         result = await VbplIngestService.ingest_document(doc_id, detail)
         await cls._record_result(job_id, doc_id, result)
+        if result.get("status") in {"success", "partial"}:
+            try:
+                await create_vbpl_review_item(doc_id, detail, result, submitted_by="vbpl-auto-update")
+            except Exception as error:
+                logger.warning("Failed to create review queue item for VBPL doc %s: %s", doc_id, error)
 
     @classmethod
     async def _record_result(cls, job_id: str, doc_id: str, result: dict[str, Any]) -> None:

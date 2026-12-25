@@ -512,7 +512,10 @@ class VbplIngestService:
             vectors_cfg = info.config.params.vectors
             is_named_dense = isinstance(vectors_cfg, dict) and "dense" in vectors_cfg
 
-            vectors = await embed_model.embed_queries(chunks)
+            vectors: list[Any] = []
+            for start in range(0, len(chunks), 32):
+                batch_vectors = await embed_model.embed_queries(chunks[start : start + 32])
+                vectors.extend(batch_vectors)
             points = []
             for chunk_id, chunk_text_item, vector in zip(chunk_ids, chunks, vectors):
                 chunk_sha256 = hashlib.sha256(chunk_text_item.encode("utf-8")).hexdigest()

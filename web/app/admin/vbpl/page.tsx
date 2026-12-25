@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { useReviewQueue } from "../../../components/admin/review-context";
 import { VbplDiscovery } from "../../../components/admin/vbpl-discovery";
 import { VbplIngestModal } from "../../../components/admin/vbpl-ingest-modal";
 import type { VbplIngestJob } from "../../../lib/api";
 import "./vbpl.css";
 
 export default function VbplPage() {
+  const { refreshReviews } = useReviewQueue();
   const [ingestDocIds, setIngestDocIds] = useState<string[] | null>(null);
   const [ingestJob, setIngestJob] = useState<VbplIngestJob | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
@@ -29,8 +31,9 @@ export default function VbplPage() {
     setIngestJob(job);
     if (job.status === "succeeded" || job.status === "partial") {
       setReloadToken((token) => token + 1);
+      void refreshReviews();
     }
-  }, []);
+  }, [refreshReviews]);
 
   return (
     <main className="vbpl-page">

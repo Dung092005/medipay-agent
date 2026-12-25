@@ -309,3 +309,12 @@ class VbplIngestPayloadItem(ApiModel):
 class VbplIngestPayloadRequest(ApiModel):
     documents: list[VbplIngestPayloadItem] = Field(..., min_length=1, max_length=10)
     trigger: Literal["manual", "daily", "retry"] = "daily"
+
+
+class VbplDetailStageRequest(ApiModel):
+    documents: list[VbplIngestPayloadItem] = Field(..., min_length=1, max_length=30)
+
+
+class VbplDetailStageResponse(ApiModel):
+    staged: int = 0
+    doc_ids: list[str] = Field(default_factory=list)

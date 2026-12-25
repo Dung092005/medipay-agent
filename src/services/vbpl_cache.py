@@ -12,6 +12,7 @@ from src.config import get_settings
 
 DISCOVERY_KEY = "medipay:vbpl:discovery:latest"
 SESSION_KEY = "medipay:vbpl:session"
+DETAIL_KEY_PREFIX = "medipay:vbpl:detail:"
 SYNC_KEY_PREFIX = "medipay:vbpl:sync:"
 LOCK_KEY_PREFIX = "medipay:vbpl:lock:"
 
@@ -158,6 +159,25 @@ class VbplCache:
     @classmethod
     async def set_session(cls, value: dict[str, Any]) -> None:
         await cls.set_json(SESSION_KEY, value, get_settings().vbpl_session_ttl_seconds)
+
+    @classmethod
+    async def get_detail(cls, doc_id: str) -> dict[str, Any] | None:
+        cleaned = str(doc_id).strip()
+        if not cleaned:
+            return None
+        return await cls.get_json(DETAIL_KEY_PREFIX + cleaned)
+
+    @classmethod
+    async def set_detail(cls, doc_id: str, value: dict[str, Any]) -> None:
+        cleaned = str(doc_id).strip()
+        if not cleaned:
+            return
+        await cls.set_json(DETAIL_KEY_PREFIX + cleaned, value, get_settings().vbpl_discovery_ttl_seconds)
+
+    @classmethod
+    async def has_detail(cls, doc_id: str) -> bool:
+        data = await cls.get_detail(doc_id)
+        return isinstance(data, dict) and bool(str(data.get("content_html") or "").strip())
 
     @classmethod
     async def set_sync(cls, refresh_id: str, value: dict[str, Any]) -> None:

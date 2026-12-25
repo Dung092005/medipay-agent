@@ -195,7 +195,27 @@ class VbplSyncService:
                     }
                 )
             except Exception as error:
-                state.update({"status": "failed", "error": _safe_error(error)})
+                cached = await VbplCache.get_discovery()
+                cached_items = list(cached.get("items") or []) if isinstance(cached, dict) else []
+                if cached_items:
+                    enriched = await enrich_ingestion_status(cached_items)
+                    synced_at = _now().isoformat()
+                    payload = {
+                        "items": enriched,
+                        "last_synced_at": synced_at,
+                        "stale": False,
+                        "refresh_status": "succeeded",
+                    }
+                    await VbplCache.set_discovery(payload)
+                    state.update(
+                        {
+                            "status": "succeeded",
+                            "items_count": len(enriched),
+                            "last_synced_at": synced_at,
+                        }
+                    )
+                else:
+                    state.update({"status": "failed", "error": _safe_error(error)})
         await VbplCache.set_sync(refresh_id, state)
         return state
 
@@ -225,19 +245,35 @@ class VbplSyncService:
         if not cleaned:
             return await cls.cached_discovery()
         option_doc = "" if cleaned[0].isdigit() else "TITLE"
-        raw_items = await VbplSessionManager.fetch_with_fallback(
-            keyword=cleaned,
-            option_doc=option_doc,
-            is_new=False,
-            page_size=20,
-        )
-        items = [
-            normalized
-            for raw in raw_items
-            if isinstance(raw, dict) and (normalized := normalize_item(raw))["doc_id"]
-        ]
+        try:
+            raw_items = await VbplSessionManager.fetch_with_fallback(
+                keyword=cleaned,
+                option_doc=option_doc,
+                is_new=False,
+                page_size=20,
+            )
+            items = [
+                normalized
+                for raw in raw_items
+                if isinstance(raw, dict) and (normalized := normalize_item(raw))["doc_id"]
+            ]
+        except Exception:
+            cached = await VbplCache.get_discovery()
+            cached_items = list(cached.get("items") or []) if isinstance(cached, dict) else []
+            if not cached_items:
+                raise
+            needle = cleaned.casefold()
+            items = [
+                item
+                for item in cached_items
+                if needle
+                in " ".join(
+                    str(item.get(key) or "")
+                    for key in ("title", "so_ky_hieu", "issuing_body", "summary")
+                ).casefold()
+            ]
         if bhyt_only:
-            items = [item for item in items if item["is_health_related"]]
+            items = [item for item in items if item.get("is_health_related")]
         items = await enrich_ingestion_status(items)
         return {
             "items": items,

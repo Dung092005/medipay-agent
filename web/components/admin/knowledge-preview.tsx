@@ -29,7 +29,7 @@ export function KnowledgePreview({ review, activeTab, onTabChange }: KnowledgePr
           <p className="admin-eyebrow">Preview GraphRAG</p>
           <h2 id="knowledge-heading">Tri thức dự kiến</h2>
         </div>
-        <span className="admin-preview-chip">Chưa promote</span>
+        <span className="admin-preview-chip">{review.status === "accepted" ? "Đã duyệt" : review.status === "rejected" ? "Đã từ chối" : "Chờ kiểm duyệt"}</span>
       </div>
       <div className="admin-knowledge-tabs" role="tablist" aria-label="Loại dữ liệu GraphRAG">
         {tabs.map((tab) => {

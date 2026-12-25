@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { usePathname } from "next/navigation";
 import { decideAdminReview, fetchAdminReviews, type ReviewQueueItem } from "../../lib/api";
 import { useAuth } from "../../lib/auth-context";
 import type { ReviewDetail, ReviewDomain, ReviewStatus } from "../../lib/review-types";
@@ -20,6 +21,7 @@ type ReviewContextValue = {
   setDomainFilter: (value: "all" | ReviewDomain) => void;
   setStatusFilter: (value: "all" | ReviewStatus) => void;
   decide: (status: ReviewDecision, note?: string) => void;
+  refreshReviews: () => Promise<void>;
   dismissNotice: () => void;
 };
 
@@ -65,27 +67,29 @@ function toReviewDetail(item: ReviewQueueItem): ReviewDetail {
 
 export function ReviewProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
+  const pathname = usePathname();
   const [reviews, setReviews] = useState<ReviewDetail[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [domainFilter, setDomainFilter] = useState<"all" | ReviewDomain>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | ReviewStatus>("all");
   const [notice, setNotice] = useState("");
 
+  const refreshReviews = useCallback(async () => {
+    if (user?.role !== "admin") return;
+    try {
+      const items = await fetchAdminReviews("all", "all");
+      const mapped = items.map(toReviewDetail);
+      setReviews(mapped);
+      setSelectedId((prev) => (prev && mapped.some((item) => item.id === prev) ? prev : mapped[0]?.id ?? ""));
+    } catch (error: unknown) {
+      setNotice(error instanceof Error ? error.message : "Không thể tải hàng đợi kiểm duyệt");
+    }
+  }, [user?.role]);
+
   useEffect(() => {
     if (user?.role !== "admin") return;
-    let cancelled = false;
-    fetchAdminReviews("all", "all")
-      .then((items) => {
-        if (cancelled) return;
-        const mapped = items.map(toReviewDetail);
-        setReviews(mapped);
-        setSelectedId(mapped[0]?.id ?? "");
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setNotice(error instanceof Error ? error.message : "Không thể tải hàng đợi kiểm duyệt");
-      });
-    return () => { cancelled = true; };
-  }, [user?.role]);
+    void refreshReviews();
+  }, [user?.role, pathname, refreshReviews]);
 
   const filteredReviews = useMemo(
     () => reviews.filter((review) => (domainFilter === "all" || review.domain === domainFilter) && (statusFilter === "all" || review.status === statusFilter)),
@@ -120,8 +124,9 @@ export function ReviewProvider({ children }: { children: React.ReactNode }) {
     setDomainFilter,
     setStatusFilter,
     decide,
+    refreshReviews,
     dismissNotice,
-  }), [reviews, filteredReviews, selectedReview, selectedId, domainFilter, statusFilter, pendingCount, notice, decide, dismissNotice]);
+  }), [reviews, filteredReviews, selectedReview, selectedId, domainFilter, statusFilter, pendingCount, notice, decide, refreshReviews, dismissNotice]);
 
   return <ReviewContext.Provider value={value}>{children}</ReviewContext.Provider>;
 }

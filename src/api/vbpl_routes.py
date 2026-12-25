@@ -14,6 +14,8 @@ from src.api.auth import _bearer_scheme, get_current_user, require_admin
 from src.config import get_settings
 from src.models.schemas import (
     VbplAutoUpdateResponse,
+    VbplDetailStageRequest,
+    VbplDetailStageResponse,
     VbplDiscoveryPushRequest,
     VbplDiscoveryResponse,
     VbplDocumentDetail,
@@ -25,6 +27,7 @@ from src.models.schemas import (
     VbplRetryRequest,
     VbplSyncStatus,
 )
+from src.services.vbpl_cache import VbplCache
 from src.services.vbpl_jobs import VbplJobService
 from src.services.vbpl_session import VbplSessionError, VbplSessionManager
 from src.services.vbpl_sync import VbplSyncService
@@ -206,16 +209,50 @@ async def get_vbpl_sync(refresh_id: str) -> VbplSyncStatus:
 
 
 @router.post(
+    "/details/stage",
+    response_model=VbplDetailStageResponse,
+    dependencies=[Depends(require_admin_or_sync_token)],
+)
+async def stage_vbpl_details(body: VbplDetailStageRequest) -> VbplDetailStageResponse:
+    staged_ids: list[str] = []
+    for doc in body.documents:
+        doc_id = str(doc.doc_id).strip()
+        if not doc_id or not str(doc.content_html or "").strip():
+            continue
+        detail = {
+            "id": doc_id,
+            "title": str(doc.title or ""),
+            "doc_num": str(doc.doc_num or ""),
+            "doc_type": str(doc.doc_type or ""),
+            "doc_type_code": str(doc.doc_type_code or ""),
+            "issue_date": str(doc.issue_date or ""),
+            "effective_from": str(doc.effective_from or ""),
+            "effective_to": doc.effective_to,
+            "public_date": str(doc.public_date or ""),
+            "legal_status": str(doc.legal_status or ""),
+            "legal_status_code": str(doc.legal_status_code or ""),
+            "issuing_body": str(doc.issuing_body or ""),
+            "content_html": str(doc.content_html or ""),
+            "references": list(doc.references or []),
+        }
+        await VbplCache.set_detail(doc_id, detail)
+        staged_ids.append(doc_id)
+    return VbplDetailStageResponse(staged=len(staged_ids), doc_ids=staged_ids)
+
+
+@router.post(
     "/auto-update",
     response_model=VbplAutoUpdateResponse,
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def trigger_auto_update(
     request: Request,
+    limit: int = Query(default=2, ge=1, le=5),
     admin: dict[str, Any] = Depends(require_admin),
 ) -> VbplAutoUpdateResponse:
     try:
         result = await VbplJobService.auto_update_bhyt(
+            limit=limit,
             requested_by=str(admin.get("uid") or "admin"),
             request_id=str(getattr(request.state, "request_id", "") or ""),
             trigger="manual",
@@ -235,7 +272,9 @@ async def trigger_auto_update(
 )
 async def get_vbpl_detail(doc_id: str) -> VbplDocumentDetail:
     try:
-        data = await VbplSessionManager.fetch_document_detail(doc_id)
+        data = await VbplCache.get_detail(doc_id)
+        if not isinstance(data, dict) or not str(data.get("content_html") or "").strip():
+            data = await VbplSessionManager.fetch_document_detail(doc_id)
         return VbplDocumentDetail(
             doc_id=str(data.get("id") or doc_id),
             title=str(data.get("title") or ""),

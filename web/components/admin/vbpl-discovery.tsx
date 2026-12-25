@@ -254,7 +254,7 @@ export function VbplDiscovery({ onIngest, onOpenJob, reloadToken = 0 }: Props) {
         <div className="vbpl-hero-copy">
           <p className="vbpl-kicker"><span className="vbpl-kicker-rule" />Kho văn bản pháp quy</p>
           <h1 id="vbpl-page-title">Tự động cập nhật VBPL</h1>
-          <p>Danh sách văn bản mới được đồng bộ từ IP Việt Nam qua <code>scripts/vbpl_sync_from_vn.py</code> (vì <code>vbpl.vn</code> giới hạn IP máy chủ nước ngoài). Bạn có thể lọc, kiểm tra trạng thái nạp và theo dõi lịch sử job tại đây.</p>
+          <p>Kết nối 2 API cổng VBPL Bộ Tư pháp để phát hiện, đồng bộ và nạp văn bản BHYT mới vào Neon PostgreSQL, Qdrant Cloud và Neo4j, đồng thời tạo phiếu kiểm duyệt bên Hàng đợi duyệt.</p>
         </div>
         <div className="vbpl-sync-card" aria-live="polite">
           <div className="vbpl-sync-card-topline"><span className={`vbpl-sync-dot is-${displayStatus}`} aria-hidden="true" /><span>{statusLabel(displayStatus)}</span></div>

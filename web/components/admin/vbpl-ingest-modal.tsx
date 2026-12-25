@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   fetchVbplJob,
   ingestVbplDocuments,
@@ -209,7 +210,14 @@ export function VbplIngestModal({ docIds, job, onJobChange, onClose }: Props) {
             <>
               <span className="vbpl-close-hint">Đóng cửa sổ không hủy tiến trình nền</span>
               {isTerminal ? (
-                <button className="vbpl-primary-button" type="button" onClick={onClose}>Hoàn tất ✓</button>
+                <>
+                  {job.status === "succeeded" || job.status === "partial" ? (
+                    <Link className="vbpl-secondary-button" href="/admin/review" onClick={onClose}>
+                      Mở Hàng đợi duyệt →
+                    </Link>
+                  ) : null}
+                  <button className="vbpl-primary-button" type="button" onClick={onClose}>Hoàn tất ✓</button>
+                </>
               ) : (
                 <button className="vbpl-secondary-button" type="button" onClick={onClose}>Đóng cửa sổ</button>
               )}
