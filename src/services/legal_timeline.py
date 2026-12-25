@@ -140,11 +140,48 @@ def _doc_record(row: Any, chunks_map: dict[str, int]) -> dict[str, Any]:
     }
 
 
+def _is_plausible_edge(edge: dict[str, Any], docs: dict[str, dict[str, Any]]) -> bool:
+    """Reject impossible backward-in-time noise edges (e.g., 2014 doc citing 2024 law)."""
+    src = edge["source"]
+    tgt = edge["target"]
+    if src not in docs or tgt not in docs:
+        return False
+
+    label_lower = str(edge.get("label") or "").strip().casefold()
+    # These parent -> child pointers naturally point from an older law to a newer doc.
+    if label_lower in (
+        "văn bản hd, qđ chi tiết",
+        "văn bản sửa đổi",
+        "văn bản bổ sung",
+        "văn bản quy định hết hiệu lực",
+    ):
+        return True
+
+    check_order = edge.get("category") in ("amend", "repeal", "reference") or any(
+        token in label_lower for token in ("quy định chi tiết, hướng dẫn thi hành", "văn bản được hd")
+    )
+    if not check_order:
+        return True
+
+    src_date = parse_legal_date(docs[src]["issue_date"]) or parse_legal_date(docs[src]["effective_from"])
+    tgt_date = parse_legal_date(docs[tgt]["issue_date"]) or parse_legal_date(docs[tgt]["effective_from"])
+    if src_date and tgt_date and (tgt_date - src_date).days > 180:
+        return False
+    return True
+
+
 def _relation_description(edge: dict[str, Any], seed_id: str) -> str:
     """Describe how a neighbor relates to the queried document."""
     label = edge["label"]
     lower = label.casefold()
     is_inbound = edge["target"] == seed_id
+
+    # Explicit parent <-> child guiding relation labels in VBPL
+    if "văn bản hd, qđ chi tiết" in lower:
+        return "Văn bản được hướng dẫn thi hành" if is_inbound else "Hướng dẫn, quy định chi tiết văn bản này"
+    if "văn bản được hd, qđ chi tiết" in lower:
+        return "Hướng dẫn, quy định chi tiết văn bản này" if is_inbound else "Văn bản được hướng dẫn thi hành"
+
     if is_inbound:
         if "tạm ngưng" in lower:
             return "Tạm ngưng hiệu lực văn bản này"
@@ -269,7 +306,7 @@ def _build_timeline_payload(
     max_docs = 60
 
     canonical_edges = [
-        e for e in all_edges if e["source"] in docs and e["target"] in docs
+        e for e in all_edges if _is_plausible_edge(e, docs)
     ]
     for doc in docs.values():
         doc["degree"] = 0
@@ -542,7 +579,7 @@ class LegalTimelineService:
         dataset_id, docs = await cls._load_active_documents()
         edges, _ = await cls._load_edges(dataset_id)
         for edge in edges:
-            if edge["source"] in docs and edge["target"] in docs:
+            if _is_plausible_edge(edge, docs):
                 docs[edge["source"]]["degree"] += 1
                 docs[edge["target"]]["degree"] += 1
 
@@ -622,7 +659,7 @@ class LegalTimelineService:
             raise KeyError("Active dataset is empty")
         edges, degraded = await cls._load_edges(dataset_id)
         for edge in edges:
-            if edge["source"] in docs and edge["target"] in docs:
+            if _is_plausible_edge(edge, docs):
                 docs[edge["source"]]["degree"] += 1
                 docs[edge["target"]]["degree"] += 1
 

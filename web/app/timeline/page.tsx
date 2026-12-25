@@ -61,7 +61,7 @@ const DATE_PRESETS = [
   { label: "01/01/2024 · Trước sửa đổi", getValue: () => "2024-01-01" },
 ];
 
-type FilterKey = "all" | TimelineRelationCategory;
+type FilterKey = "core" | "all" | TimelineRelationCategory;
 
 function todayIso(): string {
   const now = new Date();
@@ -130,13 +130,21 @@ export default function TimelinePage() {
       setError("");
       setSuggestOpen(false);
       setActiveDocQuery(cleaned);
-      setFilterCat("all");
+      setFilterCat("core");
 
       try {
         const result = await fetchLegalTimeline(cleaned, targetDate || undefined, targetHops, controller.signal);
         if (controller.signal.aborted) return;
         setTimeline(result);
         setQuery(result.query_document.so_ky_hieu || result.query_document.title || cleaned);
+        const hasCoreChanges = result.documents.some(
+          (d) =>
+            !d.is_query &&
+            (d.relation_category === "amend" ||
+              d.relation_category === "repeal" ||
+              d.relation_category === "guide"),
+        );
+        setFilterCat(hasCoreChanges ? "core" : "all");
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setTimeline(null);
@@ -256,9 +264,39 @@ export default function TimelinePage() {
     }
   }
 
+  const docCounts = useMemo(() => {
+    if (!timeline) {
+      return { core: 0, all: 0, amend: 0, repeal: 0, guide: 0, reference: 0 };
+    }
+    const docs = timeline.documents;
+    return {
+      core: docs.filter(
+        (d) =>
+          d.is_query ||
+          d.relation_category === "amend" ||
+          d.relation_category === "repeal" ||
+          d.relation_category === "guide",
+      ).length,
+      all: docs.length,
+      amend: docs.filter((d) => d.relation_category === "amend").length,
+      repeal: docs.filter((d) => d.relation_category === "repeal").length,
+      guide: docs.filter((d) => d.relation_category === "guide").length,
+      reference: docs.filter((d) => d.relation_category === "reference").length,
+    };
+  }, [timeline]);
+
   const filteredDocuments = useMemo<TimelineDocumentItem[]>(() => {
     if (!timeline) return [];
     if (filterCat === "all") return timeline.documents;
+    if (filterCat === "core") {
+      return timeline.documents.filter(
+        (d) =>
+          d.is_query ||
+          d.relation_category === "amend" ||
+          d.relation_category === "repeal" ||
+          d.relation_category === "guide",
+      );
+    }
     return timeline.documents.filter((d) => d.is_query || d.relation_category === filterCat);
   }, [timeline, filterCat]);
 
@@ -554,17 +592,18 @@ export default function TimelinePage() {
               <section className="tl-section-card" aria-label="Trục dòng thời gian pháp lý">
                 <div className="tl-section-head">
                   <div>
-                    <h3>Chuỗi dòng thời gian ({filteredDocuments.length}/{timeline.stats.total_documents} văn bản)</h3>
-                    <p>Đối chiếu trạng thái tại ngày {formatDisplayDate(timeline.as_of)} · sắp xếp theo thứ tự thời gian hiệu lực.</p>
+                    <h3>Chuỗi văn bản liên quan &amp; lịch sử thay đổi ({filteredDocuments.length}/{docCounts.all})</h3>
+                    <p>Đối chiếu tại ngày {formatDisplayDate(timeline.as_of)} · Mặc định ưu tiên văn bản sửa đổi, tạm ngưng và hướng dẫn trực tiếp; chọn «Tất cả» để xem thêm văn bản viện dẫn / căn cứ.</p>
                   </div>
                   <div className="tl-filter-row" role="group" aria-label="Lọc loại quan hệ">
                     {(
                       [
-                        ["all", `Tất cả (${timeline.stats.total_documents})`],
-                        ["amend", `Sửa đổi (${timeline.stats.amend_count})`],
-                        ["repeal", `Tạm ngưng / Thay thế (${timeline.stats.repeal_count})`],
-                        ["guide", `Hướng dẫn (${timeline.stats.guide_count})`],
-                        ["reference", `Căn cứ / Dẫn chiếu (${timeline.stats.reference_count})`],
+                        ["core", `Trọng tâm · Sửa đổi & Hướng dẫn (${docCounts.core})`],
+                        ["amend", `Sửa đổi (${docCounts.amend})`],
+                        ["repeal", `Tạm ngưng / Thay thế (${docCounts.repeal})`],
+                        ["guide", `Hướng dẫn (${docCounts.guide})`],
+                        ["reference", `Căn cứ / Dẫn chiếu (${docCounts.reference})`],
+                        ["all", `Tất cả (${docCounts.all})`],
                       ] as Array<[FilterKey, string]>
                     ).map(([key, label]) => (
                       <button
