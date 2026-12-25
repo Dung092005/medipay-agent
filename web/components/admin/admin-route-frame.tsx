@@ -12,9 +12,12 @@ export function AdminRouteFrame({ children }: { children: React.ReactNode }) {
   const isLoginRoute = pathname === "/admin/login";
 
   useEffect(() => {
-    if (isReady && !isLoginRoute && !isAuthenticated) router.replace("/login");
+    if (isReady && !isLoginRoute && !isAuthenticated) {
+      const next = encodeURIComponent(pathname || "/admin/review");
+      router.replace(`/admin/login?next=${next}`);
+    }
     if (isReady && isAuthenticated && !isAdmin && !isLoginRoute) router.replace("/");
-  }, [isAuthenticated, isAdmin, isLoginRoute, isReady, router]);
+  }, [isAuthenticated, isAdmin, isLoginRoute, isReady, pathname, router]);
 
   if (isLoginRoute) return children;
 

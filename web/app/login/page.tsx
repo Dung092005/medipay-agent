@@ -6,7 +6,7 @@ import { useAuth } from "../../lib/auth-context";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { user, loading, signInWithGoogle } = useAuth();
+  const { user, loading, roleSynced, signInWithGoogle } = useAuth();
   const [signingIn, setSigningIn] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [isModal, setIsModal] = useState(false);
@@ -16,10 +16,16 @@ export default function LoginPage() {
   }, []);
 
   useEffect(() => {
-    if (!loading && user) {
-      router.replace(user.role === "admin" ? "/admin/review" : "/chat");
+    if (!loading && roleSynced && user) {
+      const nextParam = new URLSearchParams(window.location.search).get("next") || "";
+      const safeNext = nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "";
+      if (safeNext && (!safeNext.startsWith("/admin") || user.role === "admin")) {
+        router.replace(safeNext);
+      } else {
+        router.replace(user.role === "admin" ? "/admin/review" : "/chat");
+      }
     }
-  }, [user, loading, router]);
+  }, [user, loading, roleSynced, router]);
 
   const pageClassName = `login-page${isModal ? " login-page--modal" : ""}`;
   const cardClassName = `login-card${isModal ? " login-card--modal" : ""}`;
@@ -39,7 +45,7 @@ export default function LoginPage() {
     }
   };
 
-  if (loading) {
+  if (loading || (Boolean(user) && !roleSynced)) {
     return (
       <main className={pageClassName}>
         <div className={cardClassName}>

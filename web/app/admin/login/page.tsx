@@ -9,9 +9,15 @@ export default function AdminLoginPage() {
   const { isAuthenticated, isReady, isAdmin, signInWithGoogle } = useAdminAuth();
 
   useEffect(() => {
-    if (isReady && isAuthenticated && isAdmin) {
-      router.replace("/admin/review");
-    } else if (isReady && isAuthenticated && !isAdmin) {
+    if (!isReady || !isAuthenticated) return;
+    if (isAdmin) {
+      const nextParam = new URLSearchParams(window.location.search).get("next") || "";
+      const safeNext =
+        nextParam.startsWith("/admin") && !nextParam.startsWith("//")
+          ? nextParam
+          : "/admin/review";
+      router.replace(safeNext);
+    } else {
       router.replace("/");
     }
   }, [isAuthenticated, isReady, isAdmin, router]);

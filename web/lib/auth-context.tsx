@@ -43,10 +43,16 @@ const GOOGLE_CLIENT_ID =
   "419992923844-mfdcpr3l6bm4rs7bmd57m8lq7jr8lvgs.apps.googleusercontent.com";
 
 const LOCAL_STORAGE_KEY = "bhyt_auth_user";
+export const AUTH_EXPIRED_EVENT = "medipay:auth-expired";
 const OAUTH_CHANNEL = "medipay-google-oauth";
 const OAUTH_CALLBACK_KEY = "medipay_google_oauth_callback";
 const OAUTH_RETURN_KEY = "medipay_oauth_return_to";
 const OAUTH_PENDING_MAX_AGE_MS = 5 * 60 * 1000;
+
+type RoleSyncResult =
+  | { status: "ok"; role: UserRole }
+  | { status: "unauthorized" }
+  | { status: "error" };
 
 function decodeJwtPayload(token: string): Record<string, any> | null {
   try {
@@ -69,11 +75,29 @@ function decodeJwtPayload(token: string): Record<string, any> | null {
   }
 }
 
+function isJwtExpired(token: string, skewSeconds = 30): boolean {
+  const payload = decodeJwtPayload(token);
+  if (typeof payload?.exp !== "number") return false;
+  return payload.exp * 1000 <= Date.now() + skewSeconds * 1000;
+}
+
+function clearStoredAuthUser(): void {
+  try {
+    localStorage.removeItem(LOCAL_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function readStoredAuthUser(): AuthUser | null {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as AuthUser;
+    if (parsed?.idToken && isJwtExpired(parsed.idToken)) {
+      clearStoredAuthUser();
+      return null;
+    }
     if (parsed?.uid && parsed?.email) {
       return parsed;
     }
@@ -104,18 +128,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // 1. Initialize user from localStorage or Firebase
   useEffect(() => {
-    // Check localStorage cache first
-    try {
-      const cached = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (cached) {
-        const parsed = JSON.parse(cached) as AuthUser;
-        if (parsed?.uid && parsed?.email) {
-          setUser(parsed);
-          setLoading(false);
-        }
-      }
-    } catch {
-      // Ignore localStorage errors
+    // Check localStorage cache first (automatically evicts expired JWTs)
+    const cached = readStoredAuthUser();
+    if (cached) {
+      setUser(cached);
+      setLoading(false);
     }
 
     if (authBypassEnabled) {
@@ -129,7 +146,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
         if (firebaseUser) {
           const idToken = await firebaseUser.getIdToken();
-          const role = await fetchUserRole(firebaseUser.uid, idToken);
+          const roleRes = await fetchUserRole(firebaseUser.uid, idToken);
+          const role: UserRole = roleRes.status === "ok" ? roleRes.role : "user";
           const authUser: AuthUser = {
             uid: firebaseUser.uid,
             email: firebaseUser.email || "",
@@ -145,8 +163,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             // ignore
           }
         } else {
-          // If no cached user, clear
-          if (!localStorage.getItem(LOCAL_STORAGE_KEY)) {
+          // If no valid cached user, clear
+          if (!readStoredAuthUser()) {
             setUser(null);
           }
         }
@@ -180,18 +198,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     setRoleSynced(false);
     void fetchUserRole(uid, idToken)
-      .then((serverRole) => {
+      .then((result) => {
         if (cancelled) return;
-        lastSyncedRoleKeyRef.current = syncKey;
-        setUser((prev) => {
-          if (!prev || prev.uid !== uid || prev.idToken !== idToken) return prev;
-          if (prev.role === serverRole) return prev;
-          const updated: AuthUser = { ...prev, role: serverRole };
-          try {
-            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated));
-          } catch {}
-          return updated;
-        });
+        if (result.status === "unauthorized") {
+          clearStoredAuthUser();
+          lastSyncedRoleKeyRef.current = "";
+          setUser((prev) => (prev && prev.idToken === idToken ? null : prev));
+          return;
+        }
+        if (result.status === "ok") {
+          lastSyncedRoleKeyRef.current = syncKey;
+          setUser((prev) => {
+            if (!prev || prev.uid !== uid || prev.idToken !== idToken) return prev;
+            if (prev.role === result.role) return prev;
+            const updated: AuthUser = { ...prev, role: result.role };
+            try {
+              localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated));
+            } catch {}
+            return updated;
+          });
+        }
+        // On transient "error", keep existing prev.role instead of downgrading admin to "user".
       })
       .finally(() => {
         if (!cancelled) {
@@ -203,6 +230,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [user?.uid, user?.idToken]);
+
+  // 1c. Listen for API-reported 401 session expiration events
+  useEffect(() => {
+    if (authBypassEnabled || typeof window === "undefined") return;
+    const onAuthExpired = () => {
+      clearStoredAuthUser();
+      lastSyncedRoleKeyRef.current = "";
+      setUser(null);
+      setRoleSynced(true);
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, onAuthExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onAuthExpired);
+  }, []);
+
+  // 1d. Proactively evict expired direct Google OAuth JWTs (Firebase refreshes its own tokens)
+  useEffect(() => {
+    if (authBypassEnabled || typeof window === "undefined") return;
+    const token = user?.idToken ?? "";
+    if (!token) return;
+    if (firebaseConfigured && auth?.currentUser) return;
+
+    const payload = decodeJwtPayload(token);
+    if (typeof payload?.exp !== "number") return;
+
+    const delayMs = payload.exp * 1000 - Date.now() - 15_000;
+    const evictExpired = () => {
+      clearStoredAuthUser();
+      lastSyncedRoleKeyRef.current = "";
+      setUser((prev) => (prev && prev.idToken === token ? null : prev));
+      setRoleSynced(true);
+    };
+
+    if (delayMs <= 0) {
+      evictExpired();
+      return;
+    }
+
+    const timer = window.setTimeout(evictExpired, Math.min(delayMs, 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [user?.idToken]);
 
   // 2. Server Warmup Background Poller
   const warmupServer = useCallback(async () => {
@@ -333,14 +400,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    const syncedRole = await fetchUserRole(authUser.uid, authUser.idToken);
-    lastSyncedRoleKeyRef.current = `${authUser.uid}:${authUser.idToken}`;
-    if (syncedRole !== authUser.role) {
-      authUser = { ...authUser, role: syncedRole };
-      setUser(authUser);
-      try {
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(authUser));
-      } catch {}
+    const roleRes = await fetchUserRole(authUser.uid, authUser.idToken);
+    if (roleRes.status === "unauthorized") {
+      clearStoredAuthUser();
+      lastSyncedRoleKeyRef.current = "";
+      setUser(null);
+      setRoleSynced(true);
+      return null;
+    }
+    if (roleRes.status === "ok") {
+      lastSyncedRoleKeyRef.current = `${authUser.uid}:${authUser.idToken}`;
+      if (roleRes.role !== authUser.role) {
+        authUser = { ...authUser, role: roleRes.role };
+        setUser(authUser);
+        try {
+          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(authUser));
+        } catch {}
+      }
     }
     setRoleSynced(true);
 
@@ -389,6 +465,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         try {
           const parsed = JSON.parse(event.newValue) as AuthUser;
+          if (parsed?.idToken && isJwtExpired(parsed.idToken)) {
+            clearStoredAuthUser();
+            lastSyncedRoleKeyRef.current = "";
+            setUser(null);
+            setRoleSynced(true);
+            return;
+          }
           if (parsed?.uid && parsed?.email) {
             setUser(parsed);
             setLoading(false);
@@ -439,7 +522,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const result = await signInWithPopup(auth, googleProvider);
         const fbUser = result.user;
         const idToken = await fbUser.getIdToken();
-        const role = await fetchUserRole(fbUser.uid, idToken);
+        const roleRes = await fetchUserRole(fbUser.uid, idToken);
+        const role: UserRole = roleRes.status === "ok" ? roleRes.role : "user";
         const authUser: AuthUser = {
           uid: fbUser.uid,
           email: fbUser.email || "",
@@ -473,11 +557,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!isEmbeddedIframe && typeof window !== "undefined") {
       const pathname = window.location.pathname || "/chat";
       const search = window.location.search || "";
+      const nextParam = new URLSearchParams(search).get("next") || "";
+      const safeNext = nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "";
       const returnPath =
-        pathname === "/login"
-          ? "/chat"
-          : pathname === "/admin/login"
-            ? "/admin/review"
+        pathname === "/admin/login"
+          ? safeNext && safeNext.startsWith("/admin")
+            ? safeNext
+            : "/admin/review"
+          : pathname === "/login"
+            ? safeNext || "/chat"
             : `${pathname}${search}`;
 
       try {
@@ -558,9 +646,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         } catch {}
         if (stored.idToken) {
           setRoleSynced(false);
-          const syncedRole = await fetchUserRole(stored.uid, stored.idToken);
-          const updated: AuthUser = { ...stored, role: syncedRole };
-          lastSyncedRoleKeyRef.current = `${updated.uid}:${updated.idToken}`;
+          const roleRes = await fetchUserRole(stored.uid, stored.idToken);
+          if (roleRes.status === "unauthorized") {
+            clearStoredAuthUser();
+            lastSyncedRoleKeyRef.current = "";
+            setUser(null);
+            setRoleSynced(true);
+            setLoading(false);
+            resolve(false);
+            return;
+          }
+          const updated: AuthUser =
+            roleRes.status === "ok" ? { ...stored, role: roleRes.role } : stored;
+          if (roleRes.status === "ok") {
+            lastSyncedRoleKeyRef.current = `${updated.uid}:${updated.idToken}`;
+          }
           setUser(updated);
           try {
             localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated));
@@ -702,8 +802,8 @@ export function useAuth() {
   return context;
 }
 
-async function fetchUserRole(uid: string, idToken: string): Promise<UserRole> {
-  if (!idToken) return "user";
+async function fetchUserRole(uid: string, idToken: string): Promise<RoleSyncResult> {
+  if (!idToken || isJwtExpired(idToken)) return { status: "unauthorized" };
   const apiBase = getApiUrl();
   try {
     const res = await fetch(`${apiBase}/api/v1/auth/me`, {
@@ -711,7 +811,10 @@ async function fetchUserRole(uid: string, idToken: string): Promise<UserRole> {
     });
     if (res.ok) {
       const data = await res.json();
-      return data.role || "user";
+      return { status: "ok", role: data.role === "admin" ? "admin" : "user" };
+    }
+    if (res.status === 401) {
+      return { status: "unauthorized" };
     }
     if (res.status === 404) {
       const createRes = await fetch(`${apiBase}/api/v1/auth/register`, {
@@ -724,11 +827,15 @@ async function fetchUserRole(uid: string, idToken: string): Promise<UserRole> {
       });
       if (createRes.ok) {
         const data = await createRes.json();
-        return data.role || "user";
+        return { status: "ok", role: data.role === "admin" ? "admin" : "user" };
       }
+      if (createRes.status === 401) {
+        return { status: "unauthorized" };
+      }
+      return { status: "error" };
     }
-    return "user";
+    return { status: "error" };
   } catch {
-    return "user";
+    return { status: "error" };
   }
 }

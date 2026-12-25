@@ -13,6 +13,17 @@ export function getApiUrl(): string {
 
 const apiUrl = getApiUrl();
 const AUTH_STORAGE_KEY = "bhyt_auth_user";
+const AUTH_EXPIRED_EVENT = "medipay:auth-expired";
+
+function notifyAuthExpired(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(AUTH_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+  window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+}
 
 function readStoredIdToken(): string {
   if (typeof window === "undefined") return "";
@@ -137,6 +148,9 @@ async function authenticatedRequest(path: string, init: RequestInit = {}): Promi
       ...init,
       headers: { ...baseHeaders, ...refreshedHeaders, ...(init.headers ?? {}) },
     });
+    if (response.status === 401) {
+      notifyAuthExpired();
+    }
   }
   return response;
 }
@@ -421,6 +435,7 @@ export async function sendChatMessage(
       signal,
     });
     if (response.status === 401) {
+      notifyAuthExpired();
       throw new Error("Phiên đăng nhập Google đã hết hạn. Vui lòng đăng xuất và đăng nhập lại bằng Google.");
     }
   }
@@ -460,6 +475,7 @@ export async function sendChatMessageStream(
       signal,
     });
     if (response.status === 401) {
+      notifyAuthExpired();
       throw new Error("Phiên đăng nhập Google đã hết hạn. Vui lòng đăng xuất và đăng nhập lại bằng Google.");
     }
   }
