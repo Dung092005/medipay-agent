@@ -22,6 +22,7 @@ from src.api.limits import (
     RedisCostQuota,
     RedisRateLimiter,
 )
+from src.api.graph_routes import router as graph_router
 from src.api.routes import router
 from src.api.vbpl_routes import router as vbpl_router
 from src.config import get_settings
@@ -262,6 +263,7 @@ app.include_router(router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(developer_router, prefix="/api/v1")
 app.include_router(vbpl_router, prefix="/api/v1")
+app.include_router(graph_router, prefix="/api/v1")
 
 
 @app.get(

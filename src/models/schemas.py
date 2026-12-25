@@ -318,3 +318,121 @@ class VbplDetailStageRequest(ApiModel):
 class VbplDetailStageResponse(ApiModel):
     staged: int = 0
     doc_ids: list[str] = Field(default_factory=list)
+
+
+class GraphRelationCount(ApiModel):
+    label: str
+    count: int = 0
+
+
+class GraphNode(ApiModel):
+    doc_id: str
+    title: str = ""
+    so_ky_hieu: str = ""
+    doc_type: str = ""
+    issuing_body: str = ""
+    pham_vi: str = ""
+    province: str = ""
+    issue_date: str = ""
+    effective_from: str = ""
+    legal_status: str = ""
+    source_url: str = ""
+    tier: Literal["law", "decree", "circular", "decision", "local"] = "decision"
+    chunks_count: int = 0
+    degree: int = 0
+    in_degree: int = 0
+    out_degree: int = 0
+
+
+class GraphEdge(ApiModel):
+    id: str
+    source: str
+    target: str
+    rel_code: str = ""
+    label: str = ""
+    adverse: bool = False
+
+
+class GraphStats(ApiModel):
+    total_documents: int = 0
+    total_chunks: int = 0
+    total_nodes: int = 0
+    total_edges: int = 0
+    connected_nodes: int = 0
+    displayed_nodes: int = 0
+    displayed_edges: int = 0
+    relation_types: list[GraphRelationCount] = Field(default_factory=list)
+
+
+class GraphOverviewResponse(ApiModel):
+    dataset_id: str = ""
+    focus_id: str = ""
+    hops: int = 1
+    stats: GraphStats = Field(default_factory=GraphStats)
+    nodes: list[GraphNode] = Field(default_factory=list)
+    edges: list[GraphEdge] = Field(default_factory=list)
+
+
+class CorpusDocumentItem(ApiModel):
+    doc_id: str
+    title: str = ""
+    so_ky_hieu: str = ""
+    doc_type: str = ""
+    issuing_body: str = ""
+    pham_vi: str = ""
+    province: str = ""
+    issue_date: str = ""
+    effective_from: str = ""
+    legal_status: str = ""
+    source_url: str = ""
+    tier: Literal["law", "decree", "circular", "decision", "local"] = "decision"
+    chunks_count: int = 0
+    degree: int = 0
+    snippet: str = ""
+
+
+class CorpusDocumentSearchResponse(ApiModel):
+    dataset_id: str = ""
+    query: str = ""
+    total: int = 0
+    items: list[CorpusDocumentItem] = Field(default_factory=list)
+
+
+class CorpusDocumentChunk(ApiModel):
+    chunk_id: str
+    chunk_order: int = 0
+    section_title: str = ""
+    text: str = ""
+
+
+class CorpusDocumentNeighbor(ApiModel):
+    doc_id: str
+    so_ky_hieu: str = ""
+    title: str = ""
+    tier: Literal["law", "decree", "circular", "decision", "local"] = "decision"
+    pham_vi: str = ""
+    direction: Literal["inbound", "outbound"] = "outbound"
+    label: str = ""
+    adverse: bool = False
+
+
+class CorpusDocumentDetailResponse(ApiModel):
+    dataset_id: str = ""
+    doc_id: str
+    title: str = ""
+    so_ky_hieu: str = ""
+    doc_type: str = ""
+    issuing_body: str = ""
+    pham_vi: str = ""
+    province: str = ""
+    issue_date: str = ""
+    effective_from: str = ""
+    legal_status: str = ""
+    source_url: str = ""
+    tier: Literal["law", "decree", "circular", "decision", "local"] = "decision"
+    content_text: str = ""
+    content_length: int = 0
+    chunks_count: int = 0
+    degree: int = 0
+    neighbors: list[CorpusDocumentNeighbor] = Field(default_factory=list)
+    chunks: list[CorpusDocumentChunk] = Field(default_factory=list)

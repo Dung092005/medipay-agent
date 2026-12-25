@@ -534,3 +534,171 @@ function isChatResponse(payload: unknown): payload is ChatResponse {
     Array.isArray(candidate.citations)
   );
 }
+
+export type LegalTier = "law" | "decree" | "circular" | "decision" | "local";
+
+export type GraphRelationCount = {
+  label: string;
+  count: number;
+};
+
+export type GraphNode = {
+  doc_id: string;
+  title: string;
+  so_ky_hieu: string;
+  doc_type: string;
+  issuing_body: string;
+  pham_vi: string;
+  province: string;
+  issue_date: string;
+  effective_from: string;
+  legal_status: string;
+  source_url: string;
+  tier: LegalTier;
+  chunks_count: number;
+  degree: number;
+  in_degree: number;
+  out_degree: number;
+};
+
+export type GraphEdge = {
+  id: string;
+  source: string;
+  target: string;
+  rel_code: string;
+  label: string;
+  adverse: boolean;
+};
+
+export type GraphStats = {
+  total_documents: number;
+  total_chunks: number;
+  total_nodes: number;
+  total_edges: number;
+  connected_nodes: number;
+  displayed_nodes: number;
+  displayed_edges: number;
+  relation_types: GraphRelationCount[];
+};
+
+export type GraphOverviewResponse = {
+  dataset_id: string;
+  focus_id: string;
+  hops: number;
+  stats: GraphStats;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+};
+
+export type CorpusDocumentItem = {
+  doc_id: string;
+  title: string;
+  so_ky_hieu: string;
+  doc_type: string;
+  issuing_body: string;
+  pham_vi: string;
+  province: string;
+  issue_date: string;
+  effective_from: string;
+  legal_status: string;
+  source_url: string;
+  tier: LegalTier;
+  chunks_count: number;
+  degree: number;
+  snippet: string;
+};
+
+export type CorpusDocumentSearchResponse = {
+  dataset_id: string;
+  query: string;
+  total: number;
+  items: CorpusDocumentItem[];
+};
+
+export type CorpusDocumentChunk = {
+  chunk_id: string;
+  chunk_order: number;
+  section_title: string;
+  text: string;
+};
+
+export type CorpusDocumentNeighbor = {
+  doc_id: string;
+  so_ky_hieu: string;
+  title: string;
+  tier: LegalTier;
+  pham_vi: string;
+  direction: "inbound" | "outbound";
+  label: string;
+  adverse: boolean;
+};
+
+export type CorpusDocumentDetailResponse = {
+  dataset_id: string;
+  doc_id: string;
+  title: string;
+  so_ky_hieu: string;
+  doc_type: string;
+  issuing_body: string;
+  pham_vi: string;
+  province: string;
+  issue_date: string;
+  effective_from: string;
+  legal_status: string;
+  source_url: string;
+  tier: LegalTier;
+  content_text: string;
+  content_length: number;
+  chunks_count: number;
+  degree: number;
+  neighbors: CorpusDocumentNeighbor[];
+  chunks: CorpusDocumentChunk[];
+};
+
+export async function fetchAdminGraphOverview(params: {
+  focusId?: string;
+  hops?: number;
+  scope?: "all" | "central" | "hanoi" | "local";
+  relation?: string;
+  limitNodes?: number;
+} = {}): Promise<GraphOverviewResponse> {
+  const qs = new URLSearchParams();
+  if (params.focusId) qs.set("focus_id", params.focusId);
+  if (params.hops) qs.set("hops", String(params.hops));
+  if (params.scope) qs.set("scope", params.scope);
+  if (params.relation) qs.set("relation", params.relation);
+  if (params.limitNodes) qs.set("limit_nodes", String(params.limitNodes));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return adminJson<GraphOverviewResponse>(
+    `/api/v1/auth/admin/graph/overview${suffix}`,
+    { method: "GET", cache: "no-store" },
+    "Không thể tải đồ thị tri thức Neo4j",
+  );
+}
+
+export async function searchAdminDocuments(params: {
+  q?: string;
+  scope?: "all" | "central" | "hanoi" | "local";
+  connectedOnly?: boolean;
+  limit?: number;
+} = {}): Promise<CorpusDocumentSearchResponse> {
+  const qs = new URLSearchParams();
+  if (params.q) qs.set("q", params.q);
+  if (params.scope) qs.set("scope", params.scope);
+  if (params.connectedOnly) qs.set("connected_only", "true");
+  if (params.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return adminJson<CorpusDocumentSearchResponse>(
+    `/api/v1/auth/admin/graph/documents${suffix}`,
+    { method: "GET", cache: "no-store" },
+    "Không thể tra cứu văn bản trong kho tri thức",
+  );
+}
+
+export async function fetchAdminDocumentDetail(docId: string): Promise<CorpusDocumentDetailResponse> {
+  return adminJson<CorpusDocumentDetailResponse>(
+    `/api/v1/auth/admin/graph/documents/${encodeURIComponent(docId)}`,
+    { method: "GET", cache: "no-store" },
+    "Không thể đọc nội dung văn bản",
+  );
+}

@@ -9,7 +9,6 @@ import { useReviewQueue } from "./review-context";
 type AdminIconName = "archive" | "chevron" | "graph" | "logout" | "queue" | "settings" | "shield" | "user";
 
 const unavailableModules: { label: string; description: string; icon: AdminIconName }[] = [
-  { label: "Đồ thị tri thức", description: "Đang phát triển", icon: "graph" },
   { label: "Cài đặt hệ thống", description: "Đang phát triển", icon: "settings" },
 ];
 
@@ -25,6 +24,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   }
 
   const isVbpl = pathname.startsWith("/admin/vbpl");
+  const isGraph = pathname.startsWith("/admin/graph");
   const recordLabel = selectedReview?.domain === "hospital_fee_ocr"
     ? `Bảng kê #${selectedReview.title.match(/\d+/)?.[0] ?? selectedReview.id}`
     : selectedReview?.sourceName ?? "Bản ghi";
@@ -48,6 +48,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <AdminIcon name="archive" />
             <span><strong>Kho văn bản nguồn</strong><small>VBPL Auto-Update</small></span>
           </Link>
+          <Link className={`admin-shell-nav-item${isGraph ? " is-active" : ""}`} href="/admin/graph">
+            <AdminIcon name="graph" />
+            <span><strong>Đồ thị tri thức</strong><small>Neo4j &amp; Tra cứu văn bản</small></span>
+          </Link>
           {unavailableModules.map((module) => (
             <button className="admin-shell-nav-item" key={module.label} type="button" disabled aria-disabled="true" title={`${module.label}: ${module.description}`}>
               <AdminIcon name={module.icon} />
@@ -65,10 +69,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       <div className="admin-shell-main">
         <header className="admin-shell-header">
           <nav className="admin-shell-breadcrumb" aria-label="Breadcrumb">
-            <span>Admin</span><AdminIcon name="chevron" /><span>{isVbpl ? "Kho văn bản nguồn" : "Duyệt tri thức"}</span><AdminIcon name="chevron" /><strong>{isVbpl ? "VBPL Auto-Update" : recordLabel}</strong>
+            <span>Admin</span><AdminIcon name="chevron" /><span>{isGraph ? "Đồ thị tri thức" : isVbpl ? "Kho văn bản nguồn" : "Duyệt tri thức"}</span><AdminIcon name="chevron" /><strong>{isGraph ? "Neo4j GraphRAG" : isVbpl ? "VBPL Auto-Update" : recordLabel}</strong>
           </nav>
           <div className="admin-shell-header-actions">
-            <span className="admin-dataset-tag">{isVbpl ? "VBPL Live Sync" : "Active Release"}</span>
+            <span className="admin-dataset-tag">{isGraph ? "Neo4j Live Graph" : isVbpl ? "VBPL Live Sync" : "Active Release"}</span>
             <div className="admin-profile"><span><AdminIcon name="user" /></span><div><strong>{user?.displayName || "Quản trị viên"}</strong><small>{user?.email || "Admin"}</small></div></div>
             <button className="admin-header-logout" type="button" onClick={handleLogout}><AdminIcon name="logout" /><span>Đăng xuất</span></button>
           </div>
