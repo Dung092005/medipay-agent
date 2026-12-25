@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAdminAuth } from "../../../components/admin/auth-context";
 
@@ -48,6 +49,13 @@ export default function AdminLoginPage() {
         </button>
 
         <p className="admin-login-notice"><LoginIcon name="info" />Chỉ tài khoản Google được cấp quyền admin mới truy cập được trang này.</p>
+
+        <p style={{ margin: "4px 0 0", fontSize: 12, lineHeight: 1.5, color: "#62736d", textAlign: "center" }}>
+          MediPay Agent là dự án học thuật tra cứu pháp luật BHYT (không thu mật khẩu hay thông tin thẻ thanh toán).{" "}
+          <Link href="/" style={{ color: "#0f766e", textDecoration: "underline" }}>Trang chủ</Link>
+          {" · "}
+          <Link href="/privacy" style={{ color: "#0f766e", textDecoration: "underline" }}>Chính sách bảo mật</Link>
+        </p>
       </section>
     </main>
   );

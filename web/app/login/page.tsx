@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../../lib/auth-context";
 
@@ -107,6 +108,13 @@ export default function LoginPage() {
             <path d="M12 11v5M12 8h.01" />
           </svg>
           Bảo mật thông tin người dùng tra cứu.
+        </p>
+
+        <p style={{ margin: "4px 0 0", fontSize: 12, lineHeight: 1.5, color: "#62736d", textAlign: "center" }}>
+          MediPay Agent là dự án học thuật tra cứu pháp luật BHYT (không thu mật khẩu hay thông tin thẻ thanh toán).{" "}
+          <Link href="/" style={{ color: "#0f766e", textDecoration: "underline" }}>Trang chủ</Link>
+          {" · "}
+          <Link href="/privacy" style={{ color: "#0f766e", textDecoration: "underline" }}>Chính sách bảo mật</Link>
         </p>
       </section>
     </main>

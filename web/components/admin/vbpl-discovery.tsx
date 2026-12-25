@@ -254,7 +254,7 @@ export function VbplDiscovery({ onIngest, onOpenJob, reloadToken = 0 }: Props) {
         <div className="vbpl-hero-copy">
           <p className="vbpl-kicker"><span className="vbpl-kicker-rule" />Kho văn bản pháp quy</p>
           <h1 id="vbpl-page-title">Tự động cập nhật VBPL</h1>
-          <p>Kết nối trực tiếp 2 API công khai của VBPL (không cần Playwright). Hệ thống tự quét văn bản BHYT mới mỗi đêm lúc 02:00 VN hoặc bạn có thể quét và nạp thủ công ngay tại đây.</p>
+          <p>Danh sách văn bản mới được đồng bộ từ IP Việt Nam qua <code>scripts/vbpl_sync_from_vn.py</code> (vì <code>vbpl.vn</code> giới hạn IP máy chủ nước ngoài). Bạn có thể lọc, kiểm tra trạng thái nạp và theo dõi lịch sử job tại đây.</p>
         </div>
         <div className="vbpl-sync-card" aria-live="polite">
           <div className="vbpl-sync-card-topline"><span className={`vbpl-sync-dot is-${displayStatus}`} aria-hidden="true" /><span>{statusLabel(displayStatus)}</span></div>

@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Allow: /privacy
+Disallow: /admin/
+Disallow: /login
+
+Sitemap: https://medipay.tech/sitemap.xml

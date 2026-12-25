@@ -666,7 +666,7 @@ export default function HomePage() {
               <button type="button" className="bhyt-logout-btn" onClick={() => signOut()} title="Đăng xuất"><Icon name="logout" /></button>
             </div>
           ) : null}
-          {user?.role === "admin" ? <a className="bhyt-admin-link" href="/admin/review"><Icon name="shield" /><span>Cổng quản trị viên</span></a> : null}
+          {user?.role === "admin" ? <Link className="bhyt-admin-link" href="/admin/review"><Icon name="shield" /><span>Cổng quản trị viên</span></Link> : null}
         </div>
       </aside>
 

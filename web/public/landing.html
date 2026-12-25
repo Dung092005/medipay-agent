@@ -87,13 +87,6 @@
         history.replaceState(null, "", window.location.pathname + window.location.search);
       } catch (e) {}
 
-      try {
-        var hideStyle = document.createElement("style");
-        hideStyle.id = "medipay-oauth-hide";
-        hideStyle.textContent = "body{visibility:hidden;background:#fbf6ef}";
-        document.head.appendChild(hideStyle);
-      } catch (e) {}
-
       var params = new URLSearchParams(h.replace(/^#/, ""));
       var idToken = params.get("id_token") || "";
       var accessToken = params.get("access_token") || "";

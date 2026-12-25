@@ -7,6 +7,7 @@ import "./admin.css";
 export const metadata: Metadata = {
   title: "BHYT Admin Portal",
   description: "Cổng quản trị và duyệt tri thức BHYT.",
+  robots: { index: false, follow: false },
 };
 
 export default function AdminLayout({ children }: Readonly<{ children: React.ReactNode }>) {

@@ -4,8 +4,14 @@ import { OAuthCallbackBridge } from "../components/oauth-callback-bridge";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "BHYT AI - Trợ lý y tế số",
-  description: "Trợ lý tra cứu bảo hiểm y tế và viện phí Việt Nam.",
+  metadataBase: new URL("https://medipay.tech"),
+  applicationName: "MediPay Agent",
+  title: "MediPay Agent — Trợ lý tra cứu BHYT có căn cứ",
+  description:
+    "Dự án học thuật hỗ trợ tra cứu văn bản pháp luật Bảo hiểm Y tế (BHYT) và quy định viện phí Việt Nam có trích dẫn nguồn.",
+  verification: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION
+    ? { google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION }
+    : undefined,
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
