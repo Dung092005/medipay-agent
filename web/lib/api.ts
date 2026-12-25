@@ -215,6 +215,191 @@ export async function decideAdminReview(reviewId: string, status: "accepted" | "
   return (await response.json()) as ReviewQueueItem;
 }
 
+export type VbplRefreshStatus = "idle" | "queued" | "running" | "succeeded" | "failed";
+export type VbplIngestionStatus = "not_imported" | "queued" | "running" | "succeeded" | "partial" | "failed";
+export type VbplStageName = "database" | "embedding" | "relationships";
+export type VbplStageStatus = "pending" | "running" | "succeeded" | "failed" | "skipped";
+
+export type VbplDiscoveryItem = {
+  doc_id: string;
+  title: string;
+  so_ky_hieu: string;
+  issue_date: string;
+  issuing_body: string;
+  doc_type: string;
+  legal_status: string;
+  summary: string;
+  is_health_related: boolean;
+  ingestion_status: VbplIngestionStatus;
+};
+
+export type VbplDiscoveryEnvelope = {
+  items: VbplDiscoveryItem[];
+  last_synced_at: string | null;
+  stale: boolean;
+  refresh_status: VbplRefreshStatus;
+  query?: string;
+};
+
+export type VbplRefreshResponse = {
+  refresh_id: string;
+  status: Exclude<VbplRefreshStatus, "idle">;
+  poll_url: string;
+};
+
+export type VbplSyncStatus = {
+  refresh_id: string;
+  status: Exclude<VbplRefreshStatus, "idle">;
+  poll_url: string;
+  error: string;
+  items_count: number;
+  last_synced_at: string | null;
+};
+
+export type VbplStage = {
+  stage: VbplStageName;
+  status: VbplStageStatus;
+  attempt: number;
+  started_at?: string | null;
+  finished_at?: string | null;
+  metrics: Record<string, unknown>;
+  error_code?: string;
+  error: string;
+  retryable: boolean;
+};
+
+export type VbplIngestItem = {
+  doc_id: string;
+  status: Exclude<VbplIngestionStatus, "not_imported">;
+  current_stage: VbplStageName;
+  chunks_count: number;
+  error: string;
+  stages: VbplStage[];
+};
+
+export type VbplIngestJob = {
+  job_id: string;
+  dataset_id: string;
+  status: Exclude<VbplIngestionStatus, "not_imported">;
+  requested_by: string;
+  trigger: "manual" | "daily" | "retry";
+  total_items: number;
+  succeeded_items: number;
+  failed_items: number;
+  error: string;
+  poll_url: string;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  items: VbplIngestItem[];
+};
+
+export type VbplIngestAccepted = {
+  job_id: string;
+  dataset_id: string;
+  status: Exclude<VbplIngestionStatus, "not_imported">;
+  poll_url: string;
+};
+
+export type VbplAutoUpdateResponse = {
+  status: "queued" | "up_to_date" | "failed";
+  new_docs_count: number;
+  doc_ids: string[];
+  job_id: string;
+  poll_url: string;
+  message: string;
+};
+
+function resolveVbplPath(value: string, fallback: (id: string) => string): string {
+  const trimmed = value.trim();
+  if (trimmed.startsWith("/api/")) return trimmed;
+  return fallback(trimmed);
+}
+
+async function adminJson<T>(path: string, init: RequestInit, fallbackError: string): Promise<T> {
+  const response = await adminRequest(path, init);
+  if (!response.ok) {
+    const error = (await response.json().catch(() => null)) as ApiError | null;
+    throw new Error(error?.message ?? fallbackError);
+  }
+  return (await response.json()) as T;
+}
+
+export async function fetchVbplDiscover(query = "", bhytOnly = false): Promise<VbplDiscoveryEnvelope> {
+  const params = new URLSearchParams();
+  if (query.trim()) params.set("q", query.trim());
+  if (bhytOnly) params.set("bhyt_only", "true");
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  return adminJson<VbplDiscoveryEnvelope>(
+    `/api/v1/auth/admin/vbpl/discover${suffix}`,
+    { cache: "no-store" },
+    "Không thể tải danh sách văn bản VBPL",
+  );
+}
+
+export async function startVbplSync(): Promise<VbplRefreshResponse> {
+  return adminJson<VbplRefreshResponse>(
+    "/api/v1/auth/admin/vbpl/sync",
+    { method: "POST" },
+    "Không thể bắt đầu đồng bộ VBPL",
+  );
+}
+
+export async function fetchVbplSyncStatus(refreshIdOrUrl: string): Promise<VbplSyncStatus> {
+  return adminJson<VbplSyncStatus>(
+    resolveVbplPath(refreshIdOrUrl, (id) => `/api/v1/auth/admin/vbpl/sync/${encodeURIComponent(id)}`),
+    { cache: "no-store" },
+    "Không thể kiểm tra tiến trình đồng bộ VBPL",
+  );
+}
+
+export async function triggerVbplAutoUpdate(): Promise<VbplAutoUpdateResponse> {
+  return adminJson<VbplAutoUpdateResponse>(
+    "/api/v1/auth/admin/vbpl/auto-update",
+    { method: "POST" },
+    "Không thể chạy tự động cập nhật BHYT",
+  );
+}
+
+export async function ingestVbplDocuments(docIds: string[]): Promise<VbplIngestAccepted> {
+  return adminJson<VbplIngestAccepted>(
+    "/api/v1/auth/admin/vbpl/ingest",
+    {
+      method: "POST",
+      headers: { "Idempotency-Key": `ui-${crypto.randomUUID()}` },
+      body: JSON.stringify({ doc_ids: docIds }),
+    },
+    "Không thể bắt đầu nạp văn bản",
+  );
+}
+
+export async function fetchVbplJobs(limit = 10): Promise<VbplIngestJob[]> {
+  return adminJson<VbplIngestJob[]>(
+    `/api/v1/auth/admin/vbpl/jobs?limit=${Math.max(1, Math.min(30, Math.floor(limit)))}`,
+    { cache: "no-store" },
+    "Không thể tải lịch sử cập nhật VBPL",
+  );
+}
+
+export async function fetchVbplJob(jobIdOrUrl: string): Promise<VbplIngestJob> {
+  return adminJson<VbplIngestJob>(
+    resolveVbplPath(jobIdOrUrl, (id) => `/api/v1/auth/admin/vbpl/jobs/${encodeURIComponent(id)}`),
+    { cache: "no-store" },
+    "Không thể kiểm tra tiến trình nạp dữ liệu",
+  );
+}
+
+export async function retryVbplJob(jobId: string, fromStage?: VbplStageName, docId?: string): Promise<VbplIngestAccepted> {
+  const path = docId
+    ? `/api/v1/auth/admin/vbpl/jobs/${encodeURIComponent(jobId)}/items/${encodeURIComponent(docId)}/retry`
+    : `/api/v1/auth/admin/vbpl/jobs/${encodeURIComponent(jobId)}/retry`;
+  return adminJson<VbplIngestAccepted>(
+    path,
+    { method: "POST", body: JSON.stringify(fromStage ? { from_stage: fromStage } : {}) },
+    "Không thể thử lại giai đoạn nạp dữ liệu",
+  );
+}
+
 export async function sendChatMessage(
   message: string,
   context: ChatTurnContext = {},

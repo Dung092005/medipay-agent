@@ -118,6 +118,12 @@ class Settings(BaseSettings):
     developer_daily_limit: int = Field(default=100, ge=1, le=100_000)
     developer_global_daily_limit: int = Field(default=500, ge=0, le=1_000_000)
 
+    # VBPL auto-update discovery, session cache, and scheduled ingest
+    vbpl_discovery_ttl_seconds: int = Field(default=86_400, ge=60, le=604_800)
+    vbpl_session_ttl_seconds: int = Field(default=43_200, ge=300, le=604_800)
+    vbpl_sync_ttl_seconds: int = Field(default=3_600, ge=60, le=86_400)
+    vbpl_daily_auto_ingest_limit: int = Field(default=5, ge=1, le=20)
+
     @property
     def embeddings_configured(self) -> bool:
         return bool(self.embedding_provider and self.embedding_model and (self.openai_api_key or self.embedding_api_key))

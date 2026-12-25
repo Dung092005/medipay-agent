@@ -23,6 +23,7 @@ from src.api.limits import (
     RedisRateLimiter,
 )
 from src.api.routes import router
+from src.api.vbpl_routes import router as vbpl_router
 from src.config import get_settings
 from src.db.session import dispose_database
 from src.integrations.langfuse import configure_langfuse, flush_langfuse, tracing_enabled
@@ -189,7 +190,7 @@ app.add_middleware(
     allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Request-ID", "Authorization", "X-API-Key"],
+    allow_headers=["Content-Type", "X-Request-ID", "Authorization", "X-API-Key", "Idempotency-Key"],
     expose_headers=["X-Request-ID", "Retry-After"],
 )
 
@@ -260,6 +261,7 @@ async def unexpected_error_handler(request: Request, error: Exception):
 app.include_router(router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(developer_router, prefix="/api/v1")
+app.include_router(vbpl_router, prefix="/api/v1")
 
 
 @app.get(

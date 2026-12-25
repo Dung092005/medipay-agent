@@ -9,7 +9,6 @@ import { useReviewQueue } from "./review-context";
 type AdminIconName = "archive" | "chevron" | "graph" | "logout" | "queue" | "settings" | "shield" | "user";
 
 const unavailableModules: { label: string; description: string; icon: AdminIconName }[] = [
-  { label: "Kho văn bản nguồn", description: "Đang phát triển", icon: "archive" },
   { label: "Đồ thị tri thức", description: "Đang phát triển", icon: "graph" },
   { label: "Cài đặt hệ thống", description: "Đang phát triển", icon: "settings" },
 ];
@@ -25,6 +24,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     router.replace("/login");
   }
 
+  const isVbpl = pathname.startsWith("/admin/vbpl");
   const recordLabel = selectedReview?.domain === "hospital_fee_ocr"
     ? `Bảng kê #${selectedReview.title.match(/\d+/)?.[0] ?? selectedReview.id}`
     : selectedReview?.sourceName ?? "Bản ghi";
@@ -44,6 +44,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <span><strong>Hàng đợi duyệt</strong><small>Review Queue</small></span>
             <em aria-label={`${pendingCount} bản chờ duyệt`}>{pendingCount}</em>
           </Link>
+          <Link className={`admin-shell-nav-item${isVbpl ? " is-active" : ""}`} href="/admin/vbpl">
+            <AdminIcon name="archive" />
+            <span><strong>Kho văn bản nguồn</strong><small>VBPL Auto-Update</small></span>
+          </Link>
           {unavailableModules.map((module) => (
             <button className="admin-shell-nav-item" key={module.label} type="button" disabled aria-disabled="true" title={`${module.label}: ${module.description}`}>
               <AdminIcon name={module.icon} />
@@ -53,7 +57,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         </nav>
 
         <div className="admin-shell-sidebar-footer">
-          <div className="admin-shell-security"><AdminIcon name="shield" /><span><strong>Phiên quản trị nội bộ</strong><small>Mock authentication</small></span></div>
+          <div className="admin-shell-security"><AdminIcon name="shield" /><span><strong>Phiên quản trị nội bộ</strong><small>Google OAuth · Neon RBAC</small></span></div>
           <button type="button" onClick={handleLogout}><AdminIcon name="logout" /><span>Đăng xuất</span></button>
         </div>
       </aside>
@@ -61,10 +65,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       <div className="admin-shell-main">
         <header className="admin-shell-header">
           <nav className="admin-shell-breadcrumb" aria-label="Breadcrumb">
-            <span>Admin</span><AdminIcon name="chevron" /><span>Duyệt tri thức</span><AdminIcon name="chevron" /><strong>{recordLabel}</strong>
+            <span>Admin</span><AdminIcon name="chevron" /><span>{isVbpl ? "Kho văn bản nguồn" : "Duyệt tri thức"}</span><AdminIcon name="chevron" /><strong>{isVbpl ? "VBPL Auto-Update" : recordLabel}</strong>
           </nav>
           <div className="admin-shell-header-actions">
-            <span className="admin-dataset-tag">Local Dataset v0.1</span>
+            <span className="admin-dataset-tag">{isVbpl ? "VBPL Live Sync" : "Active Release"}</span>
             <div className="admin-profile"><span><AdminIcon name="user" /></span><div><strong>{user?.displayName || "Quản trị viên"}</strong><small>{user?.email || "Admin"}</small></div></div>
             <button className="admin-header-logout" type="button" onClick={handleLogout}><AdminIcon name="logout" /><span>Đăng xuất</span></button>
           </div>

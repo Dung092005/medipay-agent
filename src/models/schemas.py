@@ -150,3 +150,128 @@ class ReadinessResponse(ApiModel):
     llm: bool
     embedding: bool
     details: dict[str, Any] = Field(default_factory=dict)
+
+
+class VbplDiscoveryItem(ApiModel):
+    model_config = ConfigDict(extra="allow")
+
+    doc_id: str
+    title: str = ""
+    so_ky_hieu: str = ""
+    issue_date: str = ""
+    issuing_body: str = ""
+    doc_type: str = ""
+    legal_status: str = ""
+    summary: str = ""
+    is_health_related: bool = False
+    ingestion_status: Literal["not_imported", "queued", "running", "succeeded", "partial", "failed"] = "not_imported"
+
+
+class VbplDiscoveryResponse(ApiModel):
+    items: list[VbplDiscoveryItem] = Field(default_factory=list)
+    last_synced_at: datetime | None = None
+    stale: bool = True
+    refresh_status: Literal["idle", "queued", "running", "succeeded", "failed"] = "idle"
+    query: str = ""
+
+
+class VbplRefreshResponse(ApiModel):
+    refresh_id: str
+    status: Literal["queued", "running", "succeeded", "failed"]
+    poll_url: str = ""
+
+
+class VbplSyncStatus(ApiModel):
+    refresh_id: str
+    status: Literal["queued", "running", "succeeded", "failed"]
+    poll_url: str = ""
+    error: str = ""
+    items_count: int = 0
+    last_synced_at: datetime | None = None
+
+
+class VbplDocumentDetail(ApiModel):
+    doc_id: str
+    title: str = ""
+    so_ky_hieu: str = ""
+    content_html: str = ""
+    relationships: list[dict[str, Any]] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class VbplStage(ApiModel):
+    stage: Literal["database", "embedding", "relationships"]
+    status: Literal["pending", "running", "succeeded", "failed", "skipped"]
+    attempt: int = 0
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    error_code: str = ""
+    error: str = ""
+    retryable: bool = False
+
+
+class VbplIngestItem(ApiModel):
+    doc_id: str
+    status: Literal["queued", "running", "succeeded", "partial", "failed"]
+    current_stage: Literal["database", "embedding", "relationships"] = "database"
+    chunks_count: int = 0
+    error: str = ""
+    stages: list[VbplStage] = Field(default_factory=list)
+
+
+class VbplIngestJob(ApiModel):
+    job_id: str
+    dataset_id: str
+    status: Literal["queued", "running", "succeeded", "partial", "failed"]
+    requested_by: str = ""
+    trigger: Literal["manual", "daily", "retry"] = "manual"
+    total_items: int = 0
+    succeeded_items: int = 0
+    failed_items: int = 0
+    error: str = ""
+    poll_url: str = ""
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    items: list[VbplIngestItem] = Field(default_factory=list)
+
+
+class VbplIngestRequest(ApiModel):
+    doc_ids: list[str] = Field(..., min_length=1, max_length=10)
+
+    @field_validator("doc_ids")
+    @classmethod
+    def normalize_doc_ids(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for item in value:
+            doc_id = str(item).strip()
+            if not doc_id or len(doc_id) > 128:
+                raise ValueError("Invalid document ID")
+            if doc_id not in seen:
+                seen.add(doc_id)
+                cleaned.append(doc_id)
+        if not cleaned:
+            raise ValueError("At least one document ID is required")
+        return cleaned
+
+
+class VbplIngestAccepted(ApiModel):
+    job_id: str
+    dataset_id: str = ""
+    status: Literal["queued", "running", "succeeded", "partial", "failed"] = "queued"
+    poll_url: str = ""
+
+
+class VbplRetryRequest(ApiModel):
+    from_stage: Literal["database", "embedding", "relationships"] | None = None
+
+
+class VbplAutoUpdateResponse(ApiModel):
+    status: Literal["queued", "up_to_date", "failed"]
+    new_docs_count: int = 0
+    doc_ids: list[str] = Field(default_factory=list)
+    job_id: str = ""
+    poll_url: str = ""
+    message: str = ""
