@@ -11,6 +11,12 @@ type ReviewDetailProps = {
   onDecision: (status: "accepted" | "rejected", note?: string) => void;
 };
 
+function formatViDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" }).format(date);
+}
+
 export function ReviewDetail({ review, onDecision }: ReviewDetailProps) {
   const [activeFile, setActiveFile] = useState<ChangedFile>(review.files[0]);
   const [activeTab, setActiveTab] = useState<KnowledgeTab>(review.domain === "hospital_fee_ocr" ? "ocr" : "chunks");
@@ -21,7 +27,7 @@ export function ReviewDetail({ review, onDecision }: ReviewDetailProps) {
         <div className="admin-detail-title-row"><span className={`admin-domain-mark large ${review.domain === "legal_document" ? "is-law" : "is-ocr"}`}>{review.domain === "legal_document" ? "§" : "⌁"}</span><div><p className="admin-eyebrow">{review.domain === "legal_document" ? "Văn bản pháp quy" : "Bảng kê viện phí · OCR"}</p><h1>{review.title}</h1></div><span className={`admin-status-label is-${review.status}`}>{review.status === "pending" ? "Chờ duyệt" : review.status === "accepted" ? "Đã chấp nhận" : "Đã từ chối"}</span></div>
         <p className="admin-detail-summary">{review.summary}</p>
       </div>
-      <div className="admin-detail-meta"><span>Đề xuất bởi <strong>{review.submittedBy}</strong></span><span>{review.submittedAt}</span><span className="admin-branch-label">⌘ {review.branchLabel}</span></div>
+      <div className="admin-detail-meta"><span>Đề xuất bởi <strong>{review.submittedBy}</strong></span><span>{formatViDate(review.submittedAt)}</span><span className="admin-branch-label">⌘ {review.branchLabel}</span></div>
     </header>
 
     <div className="admin-change-summary"><span className="admin-change-icon">±</span><div><strong>{review.changedFileCount} file thay đổi</strong><span>Đề xuất cập nhật source và dữ liệu tri thức.</span></div><div className="admin-summary-stats"><span className="is-addition">+{review.files.reduce((sum, file) => sum + file.additions, 0)}</span><span className="is-deletion">−{review.files.reduce((sum, file) => sum + file.deletions, 0)}</span></div></div>
@@ -32,6 +38,6 @@ export function ReviewDetail({ review, onDecision }: ReviewDetailProps) {
 
     <div className="admin-review-columns"><div className="admin-source-column"><DiffViewer file={activeFile} /></div><div className="admin-evidence-column"><KnowledgePreview review={review} activeTab={activeTab} onTabChange={setActiveTab} /></div></div>
     <DecisionBar status={review.status} onDecision={onDecision} />
-    <div className="admin-audit-line"><span className="admin-eyebrow">Audit trail</span>{review.audit.map((event) => <span key={event.id}><strong>{event.actor}</strong> {event.action === "submitted" ? "đã gửi" : event.action === "accepted" ? "đã chấp nhận" : "đã từ chối"} · {event.at}{event.note ? ` · ${event.note}` : ""}</span>)}</div>
+    <div className="admin-audit-line"><span className="admin-eyebrow">Nhật ký duyệt</span>{review.audit.map((event) => <span key={event.id}><strong>{event.actor}</strong> {event.action === "submitted" ? "đã gửi" : event.action === "accepted" ? "đã chấp nhận" : "đã từ chối"} · {formatViDate(event.at)}{event.note ? ` · ${event.note}` : ""}</span>)}</div>
   </div>;
 }

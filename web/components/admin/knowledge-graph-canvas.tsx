@@ -19,11 +19,11 @@ type Props = {
 type Point = { x: number; y: number };
 
 const TIER_COLORS: Record<LegalTier, string> = {
-  law: "#0f766e",
-  decree: "#0284c7",
-  circular: "#7c3aed",
-  decision: "#d97706",
-  local: "#059669",
+  law: "#115e59",
+  decree: "#2b7a9b",
+  circular: "#5d6fa3",
+  decision: "#b4742c",
+  local: "#3d8b6e",
 };
 
 const TIER_LABELS: Record<LegalTier, string> = {
@@ -310,13 +310,13 @@ export function KnowledgeGraphCanvas({
           >
             <defs>
               <marker id="kg-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" />
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#9fb4b2" />
               </marker>
               <marker id="kg-arrow-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e" />
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#156b67" />
               </marker>
               <marker id="kg-arrow-adverse" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#e11d48" />
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#b84a4e" />
               </marker>
             </defs>
 
@@ -330,22 +330,25 @@ export function KnowledgeGraphCanvas({
                 const dx = t.x - s.x;
                 const dy = t.y - s.y;
                 const dist = Math.hypot(dx, dy) || 1;
-                const padEnd = nodeRadius(targetNode, edge.target === focusId) + 4;
+                const padEnd = nodeRadius(targetNode, edge.target === focusId) + 5;
                 const x2 = t.x - (dx / dist) * padEnd;
                 const y2 = t.y - (dy / dist) * padEnd;
-                const midX = (s.x + x2) / 2;
-                const midY = (s.y + y2) / 2;
-                const stroke = edge.adverse ? "#e11d48" : isIncident ? "#0f766e" : "#94a3b8";
-                const opacity = activeId ? (isIncident ? 0.95 : 0.14) : 0.55;
+                const nx = -dy / dist;
+                const ny = dx / dist;
+                const curveOffset = Math.min(28, dist * 0.12);
+                const cx = (s.x + x2) / 2 + nx * curveOffset;
+                const cy = (s.y + y2) / 2 + ny * curveOffset;
+                const midX = 0.25 * s.x + 0.5 * cx + 0.25 * x2;
+                const midY = 0.25 * s.y + 0.5 * cy + 0.25 * y2;
+                const stroke = edge.adverse ? "#b84a4e" : isIncident ? "#156b67" : "#a8bcb8";
+                const opacity = activeId ? (isIncident ? 0.92 : 0.12) : 0.48;
                 return (
                   <g key={edge.id} style={{ opacity }}>
-                    <line
-                      x1={s.x}
-                      y1={s.y}
-                      x2={x2}
-                      y2={y2}
+                    <path
+                      d={`M ${s.x} ${s.y} Q ${cx} ${cy} ${x2} ${y2}`}
+                      fill="none"
                       stroke={stroke}
-                      strokeWidth={isIncident ? 2.2 : 1.15}
+                      strokeWidth={isIncident ? 2.1 : 1.15}
                       markerEnd={edge.adverse ? "url(#kg-arrow-adverse)" : isIncident ? "url(#kg-arrow-active)" : "url(#kg-arrow)"}
                     />
                     {isIncident && edge.label ? (
@@ -369,7 +372,7 @@ export function KnowledgeGraphCanvas({
                   <g
                     key={node.doc_id}
                     transform={`translate(${pos.x}, ${pos.y})`}
-                    style={{ cursor: "pointer", opacity: dimmed ? 0.24 : 1 }}
+                    style={{ cursor: "pointer", opacity: dimmed ? 0.22 : 1, transition: "opacity 160ms ease" }}
                     onMouseEnter={() => setHoveredId(node.doc_id)}
                     onMouseLeave={() => setHoveredId((prev) => (prev === node.doc_id ? "" : prev))}
                     onPointerDown={(event) => {
@@ -385,13 +388,21 @@ export function KnowledgeGraphCanvas({
                       onFocusNode(node.doc_id);
                     }}
                   >
+                    {isSelected || isFocus ? (
+                      <circle
+                        r={r + 6}
+                        fill="none"
+                        stroke={isFocus ? "rgba(180, 116, 44, 0.35)" : "rgba(21, 107, 103, 0.28)"}
+                        strokeWidth={4}
+                      />
+                    ) : null}
                     <circle
                       className={`kg-node-circle${isSelected ? " is-selected" : ""}${isFocus ? " is-focus" : ""}`}
                       r={r}
-                      fill={TIER_COLORS[node.tier] || "#475569"}
+                      fill={TIER_COLORS[node.tier] || "#567073"}
                     />
                     {showLabel ? (
-                      <text className="kg-node-label" y={r + 12} textAnchor="middle">
+                      <text className="kg-node-label" y={r + 13} textAnchor="middle">
                         {shortNodeLabel(node)}
                       </text>
                     ) : null}

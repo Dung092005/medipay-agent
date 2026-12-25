@@ -20,6 +20,12 @@ function statusLabel(status: ReviewStatus) {
   return status === "pending" ? "Chờ duyệt" : status === "accepted" ? "Đã chấp nhận" : "Đã từ chối";
 }
 
+function formatViDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" }).format(date);
+}
+
 export function ReviewQueue({ reviews, selectedId, domainFilter, statusFilter, onSelect, onDomainFilter, onStatusFilter }: ReviewQueueProps) {
   const pendingCount = reviews.filter((review) => review.status === "pending").length;
 
@@ -64,7 +70,7 @@ export function ReviewQueue({ reviews, selectedId, domainFilter, statusFilter, o
             <strong>{review.title}</strong>
             <span className="admin-review-file">{review.sourceName}</span>
             <span className="admin-review-item-meta">
-              <span>{review.submittedAt}</span>
+              <span>{formatViDate(review.submittedAt)}</span>
               <span>{review.changedFileCount} file</span>
               <span>{Math.round(review.confidence * 100)}% tin cậy</span>
             </span>

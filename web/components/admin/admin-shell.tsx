@@ -29,6 +29,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     ? `Bảng kê #${selectedReview.title.match(/\d+/)?.[0] ?? selectedReview.id}`
     : selectedReview?.sourceName ?? "Bản ghi";
 
+  const initials = (user?.displayName || user?.email || "A")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || "")
+    .join("");
+
   return (
     <div className="admin-portal">
       <aside className="admin-shell-sidebar" aria-label="Điều hướng quản trị">
@@ -61,6 +68,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         </nav>
 
         <div className="admin-shell-sidebar-footer">
+          <Link className="admin-shell-chat-link" href="/chat"><AdminIcon name="chevron" /><span>Về trợ lý Chat</span></Link>
           <div className="admin-shell-security"><AdminIcon name="shield" /><span><strong>Phiên quản trị nội bộ</strong><small>Google OAuth · Neon RBAC</small></span></div>
           <button type="button" onClick={handleLogout}><AdminIcon name="logout" /><span>Đăng xuất</span></button>
         </div>
@@ -72,8 +80,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <span>Admin</span><AdminIcon name="chevron" /><span>{isGraph ? "Đồ thị tri thức" : isVbpl ? "Kho văn bản nguồn" : "Duyệt tri thức"}</span><AdminIcon name="chevron" /><strong>{isGraph ? "Neo4j GraphRAG" : isVbpl ? "VBPL Auto-Update" : recordLabel}</strong>
           </nav>
           <div className="admin-shell-header-actions">
-            <span className="admin-dataset-tag">{isGraph ? "Neo4j Live Graph" : isVbpl ? "VBPL Live Sync" : "Active Release"}</span>
-            <div className="admin-profile"><span><AdminIcon name="user" /></span><div><strong>{user?.displayName || "Quản trị viên"}</strong><small>{user?.email || "Admin"}</small></div></div>
+            <span className="admin-dataset-tag"><i className="admin-live-dot" aria-hidden="true" />{isGraph ? "Neo4j Live Graph" : isVbpl ? "VBPL Live Sync" : "Active Release"}</span>
+            <div className="admin-profile"><span>{initials || <AdminIcon name="user" />}</span><div><strong>{user?.displayName || "Quản trị viên"}</strong><small>{user?.email || "Admin"}</small></div></div>
             <button className="admin-header-logout" type="button" onClick={handleLogout}><AdminIcon name="logout" /><span>Đăng xuất</span></button>
           </div>
         </header>
