@@ -1,10 +1,13 @@
-from unittest.mock import AsyncMock, patch
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import UUID
 
 import pytest
 
 from src.api.auth import get_current_user
 from src.main import app
 from src.models.graph import RetrievalResult
+from src.services.conversations import ConversationStoreError
 
 
 @pytest.mark.asyncio
@@ -206,3 +209,104 @@ async def test_swagger_and_openapi(client):
     assert {"/health", "/ready", "/api/v1/status", "/api/v1/chat", "/api/v1/chat/stream", "/api/v1/analyze"} <= paths.keys()
     assert paths["/api/v1/chat"]["post"]["requestBody"]
     assert paths["/api/v1/chat"]["post"]["responses"]["200"]
+
+
+@pytest.mark.asyncio
+async def test_list_conversations_normalizes_uuid_and_null_dataset(client):
+    conv_id = UUID("550e8400-e29b-41d4-a716-446655440000")
+    now = datetime(2026, 12, 25, 3, 0, 0, tzinfo=timezone.utc)
+    fake_store = MagicMock()
+    fake_store.list_conversations = AsyncMock(
+        return_value=[
+            {
+                "conversation_id": conv_id,
+                "title": "Quyền lợi BHYT 5 năm liên tục",
+                "active_dataset_id": None,
+                "updated_at": now,
+            }
+        ]
+    )
+    with patch("src.api.auth_routes.get_conversation_store", return_value=fake_store):
+        response = await client.get("/api/v1/auth/conversations")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload) == 1
+    assert payload[0]["conversation_id"] == str(conv_id)
+    assert payload[0]["active_dataset_id"] == ""
+    assert payload[0]["title"] == "Quyền lợi BHYT 5 năm liên tục"
+
+
+@pytest.mark.asyncio
+async def test_conversation_turns_strips_anchors_and_sanitizes_citations(client):
+    conv_id = "550e8400-e29b-41d4-a716-446655440000"
+    turn_id = UUID("660e8400-e29b-41d4-a716-446655440001")
+    now = datetime(2026, 12, 25, 3, 5, 0, tzinfo=timezone.utc)
+    fake_store = MagicMock()
+    fake_store.recent_turns = AsyncMock(
+        return_value=[
+            {
+                "turn_id": turn_id,
+                "user_message": "Quyền lợi BHYT?",
+                "assistant_response": "Theo Luật BHYT...",
+                "dataset_id": None,
+                "anchors": [{"document_id": "123", "signature": "51/2024/QH15"}],
+                "citations": [
+                    {
+                        "title": "Luật BHYT",
+                        "document_number": "51/2024/QH15",
+                        "quote": "Trích dẫn",
+                        "document_id": "12345",
+                        "chunk_id": "c1",
+                        "channels": ["semantic"],
+                    }
+                ],
+                "claims": [{"claim_id": "c1"}],
+                "created_at": now,
+            }
+        ]
+    )
+    with patch("src.api.auth_routes.get_conversation_store", return_value=fake_store):
+        response = await client.get(f"/api/v1/auth/conversations/{conv_id}/turns?limit=100")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload) == 1
+    item = payload[0]
+    assert item["turn_id"] == str(turn_id)
+    assert item["dataset_id"] == ""
+    assert "anchors" not in item
+    assert item["claims"] == []
+    assert len(item["citations"]) == 1
+    citation = item["citations"][0]
+    assert citation["title"] == "Luật BHYT"
+    assert citation["document_number"] == "51/2024/QH15"
+    assert citation["quote"] == "Trích dẫn"
+    assert citation["source_url"] == "https://vbpl.vn/van-ban/chi-tiet/--12345"
+    assert "chunk_id" not in citation
+    assert "channels" not in citation
+    assert "document_id" not in citation
+    fake_store.recent_turns.assert_awaited_once()
+    assert fake_store.recent_turns.await_args.kwargs["max_limit"] == 100
+
+
+@pytest.mark.asyncio
+async def test_conversation_turns_rejects_invalid_uuid(client):
+    fake_store = MagicMock()
+    fake_store.recent_turns = AsyncMock(side_effect=ConversationStoreError("conversation_id must be a UUID"))
+    with patch("src.api.auth_routes.get_conversation_store", return_value=fake_store):
+        response = await client.get("/api/v1/auth/conversations/not-a-uuid/turns")
+
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_delete_conversation_returns_204(client):
+    conv_id = "550e8400-e29b-41d4-a716-446655440000"
+    fake_store = MagicMock()
+    fake_store.delete = AsyncMock(return_value=True)
+    with patch("src.api.auth_routes.get_conversation_store", return_value=fake_store):
+        response = await client.delete(f"/api/v1/auth/conversations/{conv_id}")
+
+    assert response.status_code == 204
+    fake_store.delete.assert_awaited_once()

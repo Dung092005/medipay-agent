@@ -1,4 +1,4 @@
-const DEFAULT_PROD_API = "https://medipay-api-1u5t.onrender.com";
+const DEFAULT_PROD_API = "https://api.medipay.tech";
 
 export function getApiUrl(): string {
   if (typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
@@ -102,25 +102,96 @@ export type ChatTurnContext = {
   turnId?: string;
 };
 
+export type ConversationSummary = {
+  conversation_id: string;
+  title: string;
+  active_dataset_id: string;
+  updated_at: string;
+};
+
+export type ConversationTurn = {
+  turn_id: string;
+  user_message: string;
+  assistant_response: string;
+  dataset_id: string;
+  citations: ChatCitation[];
+  claims?: AnswerClaim[];
+  created_at: string;
+};
+
 type ApiError = {
   code?: string;
   message?: string;
 };
 
-async function adminRequest(path: string, init: RequestInit = {}): Promise<Response> {
+async function authenticatedRequest(path: string, init: RequestInit = {}): Promise<Response> {
   const authHeaders = await authorizationHeaders();
+  const baseHeaders: Record<string, string> = init.body ? { "Content-Type": "application/json" } : {};
   let response = await fetch(`${apiUrl}${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", ...authHeaders, ...(init.headers ?? {}) },
+    headers: { ...baseHeaders, ...authHeaders, ...(init.headers ?? {}) },
   });
   if (response.status === 401) {
     const refreshedHeaders = await authorizationHeaders(true);
     response = await fetch(`${apiUrl}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...refreshedHeaders, ...(init.headers ?? {}) },
+      headers: { ...baseHeaders, ...refreshedHeaders, ...(init.headers ?? {}) },
     });
   }
   return response;
+}
+
+export async function fetchConversations(limit = 50, signal?: AbortSignal): Promise<ConversationSummary[]> {
+  const boundedLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+  const response = await authenticatedRequest(`/api/v1/auth/conversations?limit=${boundedLimit}`, {
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    const error = (await response.json().catch(() => null)) as ApiError | null;
+    throw new Error(error?.message ?? "Không thể tải lịch sử trò chuyện");
+  }
+  const payload: unknown = await response.json();
+  return Array.isArray(payload) ? (payload as ConversationSummary[]) : [];
+}
+
+export async function fetchConversationTurns(
+  conversationId: string,
+  limit = 100,
+  signal?: AbortSignal,
+): Promise<ConversationTurn[]> {
+  const boundedLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+  const response = await authenticatedRequest(
+    `/api/v1/auth/conversations/${encodeURIComponent(conversationId)}/turns?limit=${boundedLimit}`,
+    {
+      cache: "no-store",
+      signal,
+    },
+  );
+  if (!response.ok) {
+    const error = (await response.json().catch(() => null)) as ApiError | null;
+    throw new Error(error?.message ?? "Không thể tải nội dung cuộc trò chuyện");
+  }
+  const payload: unknown = await response.json();
+  return Array.isArray(payload) ? (payload as ConversationTurn[]) : [];
+}
+
+export async function deleteConversation(conversationId: string): Promise<void> {
+  const response = await authenticatedRequest(
+    `/api/v1/auth/conversations/${encodeURIComponent(conversationId)}`,
+    { method: "DELETE" },
+  );
+  if (!response.ok && response.status !== 204) {
+    const error = (await response.json().catch(() => null)) as ApiError | null;
+    throw new Error(error?.message ?? "Không thể xóa đoạn chat");
+  }
+}
+
+async function adminRequest(path: string, init: RequestInit = {}): Promise<Response> {
+  return authenticatedRequest(path, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
+  });
 }
 
 export async function fetchAdminReviews(status = "pending", domain = "all"): Promise<ReviewQueueItem[]> {

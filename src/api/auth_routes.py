@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 
 from src.api.auth import get_current_user, require_admin
+from src.api.public_contract import public_citations
 from src.db.session import session_scope
 from src.models.schemas import (
     ConversationSummary,
@@ -120,22 +121,51 @@ async def list_conversations(
     limit: int = Query(default=50, ge=1, le=50),
 ) -> list[ConversationSummary]:
     rows = await get_conversation_store().list_conversations(owner_uid=str(user.get("uid") or ""), limit=limit)
-    return [ConversationSummary(**row) for row in rows]
+    return [
+        ConversationSummary(
+            conversation_id=str(row["conversation_id"]),
+            title=str(row.get("title") or ""),
+            active_dataset_id=str(row.get("active_dataset_id") or ""),
+            updated_at=row["updated_at"],
+        )
+        for row in rows
+    ]
 
 
 @router.get("/conversations/{conversation_id}/turns", response_model=list[ConversationTurn])
 async def conversation_turns(
     conversation_id: str,
     user: dict[str, Any] = Depends(get_current_user),
-    limit: int = Query(default=20, ge=1, le=20),
+    limit: int = Query(default=50, ge=1, le=100),
 ) -> list[ConversationTurn]:
     try:
         rows = await get_conversation_store().recent_turns(
-            owner_uid=str(user.get("uid") or ""), conversation_id=conversation_id, limit=limit
+            owner_uid=str(user.get("uid") or ""),
+            conversation_id=conversation_id,
+            limit=limit,
+            max_limit=100,
         )
     except ConversationStoreError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
-    return [ConversationTurn(**row) for row in rows]
+    result: list[ConversationTurn] = []
+    for row in rows:
+        raw_citations = row.get("citations") or []
+        safe_citations = [
+            citation.model_dump()
+            for citation in public_citations(item for item in raw_citations if isinstance(item, dict))
+        ]
+        result.append(
+            ConversationTurn(
+                turn_id=str(row["turn_id"]),
+                user_message=str(row.get("user_message") or ""),
+                assistant_response=str(row.get("assistant_response") or ""),
+                dataset_id=str(row.get("dataset_id") or ""),
+                citations=safe_citations,
+                claims=[],
+                created_at=row["created_at"],
+            )
+        )
+    return result
 
 
 @router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)

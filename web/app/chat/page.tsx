@@ -1,18 +1,92 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, MouseEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
 
-import { ChatCitation, sendChatMessageStream } from "../../lib/api";
+import {
+  ChatCitation,
+  ConversationSummary,
+  deleteConversation,
+  fetchConversations,
+  fetchConversationTurns,
+  sendChatMessageStream,
+} from "../../lib/api";
 import { useAuth } from "../../lib/auth-context";
 import { AuthRoute } from "../../components/auth-route";
 
 type ChatMessage = { role: "user" | "assistant"; content: string; id: string; citations?: ChatCitation[] };
-type IconName = "arrow" | "book" | "chat" | "check" | "chevron" | "close" | "document" | "help" | "history" | "home" | "key" | "logout" | "menu" | "new" | "review" | "search" | "shield" | "sidebar" | "spark" | "user";
+type IconName = "arrow" | "book" | "chat" | "check" | "chevron" | "close" | "document" | "help" | "history" | "home" | "key" | "logout" | "menu" | "new" | "review" | "search" | "shield" | "sidebar" | "spark" | "trash" | "user";
+
+const MAX_CACHED_CONVERSATIONS = 50;
+
+function conversationsCacheKey(uid: string): string {
+  return `medipay_conversations_v1:${uid}`;
+}
+
+function activeConversationKey(uid: string): string {
+  return `medipay_active_conversation_v1:${uid}`;
+}
+
+function readCachedConversations(uid: string): ConversationSummary[] {
+  if (typeof window === "undefined" || !uid) return [];
+  try {
+    const raw = window.localStorage.getItem(conversationsCacheKey(uid));
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is ConversationSummary =>
+          Boolean(
+            item &&
+              typeof item === "object" &&
+              typeof (item as ConversationSummary).conversation_id === "string" &&
+              (item as ConversationSummary).conversation_id.length > 0,
+          ),
+      )
+      .slice(0, MAX_CACHED_CONVERSATIONS);
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedConversations(uid: string, items: ConversationSummary[]): void {
+  if (typeof window === "undefined" || !uid) return;
+  try {
+    window.localStorage.setItem(
+      conversationsCacheKey(uid),
+      JSON.stringify(items.slice(0, MAX_CACHED_CONVERSATIONS)),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readActiveConversationId(uid: string): string {
+  if (typeof window === "undefined" || !uid) return "";
+  try {
+    return window.sessionStorage.getItem(activeConversationKey(uid)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeActiveConversationId(uid: string, conversationId: string): void {
+  if (typeof window === "undefined" || !uid) return;
+  try {
+    if (conversationId) {
+      window.sessionStorage.setItem(activeConversationKey(uid), conversationId);
+    } else {
+      window.sessionStorage.removeItem(activeConversationKey(uid));
+    }
+  } catch {
+    // Ignore sessionStorage errors
+  }
+}
 
 const topicCards = [
   {
@@ -77,7 +151,11 @@ export default function HomePage() {
   const { user, signOut } = useAuth();
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [recentQuestions, setRecentQuestions] = useState<string[]>([]);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState("");
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [loadingConversationId, setLoadingConversationId] = useState<string | null>(null);
+  const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [streamStage, setStreamStage] = useState("started");
   const [error, setError] = useState("");
@@ -94,7 +172,20 @@ export default function HomePage() {
   const logoutDialogRef = useRef<HTMLDialogElement>(null);
   const drawerReturnFocusRef = useRef<HTMLElement | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
-  const conversationIdRef = useRef(crypto.randomUUID());
+  const historyAbortRef = useRef<AbortController | null>(null);
+  const userInteractedRef = useRef(false);
+  const restoredForUidRef = useRef("");
+  const conversationIdRef = useRef("");
+  const currentUid = user?.uid ?? "";
+  const currentToken = user?.idToken ?? "";
+
+  useEffect(() => {
+    if (!conversationIdRef.current) {
+      const initialId = crypto.randomUUID();
+      conversationIdRef.current = initialId;
+      setActiveConversationId(initialId);
+    }
+  }, []);
 
   function toggleSidebar() {
     if (window.matchMedia("(max-width: 820px)").matches) {
@@ -108,10 +199,146 @@ export default function HomePage() {
   const activeMessage = messages.find((message) => message.id === activeMessageId && message.role === "assistant");
   const activeEvidence = (activeMessage?.citations ?? []).map((citation, index) => ({ ...citation, evidenceId: `${activeMessage?.id ?? "active"}-${index}` }));
 
-  function createNewChat() {
-    if (loading) return;
+  const openConversation = useCallback(async (conversationId: string, uidOverride?: string) => {
+    const uid = uidOverride ?? currentUid;
+    if (!conversationId) return;
+    userInteractedRef.current = true;
     streamAbortRef.current?.abort();
-    conversationIdRef.current = crypto.randomUUID();
+    streamAbortRef.current = null;
+    historyAbortRef.current?.abort();
+    const controller = new AbortController();
+    historyAbortRef.current = controller;
+
+    conversationIdRef.current = conversationId;
+    setActiveConversationId(conversationId);
+    if (uid) writeActiveConversationId(uid, conversationId);
+    setLoading(false);
+    setLoadingConversationId(conversationId);
+    setError("");
+    setMessages([]);
+    setActiveMessageId(null);
+    setExpandedCitationIds([]);
+    setEvidenceOpen(false);
+    setMobileMenuOpen(false);
+
+    try {
+      const turns = await fetchConversationTurns(conversationId, 100, controller.signal);
+      if (controller.signal.aborted || conversationIdRef.current !== conversationId) return;
+      const hydrated: ChatMessage[] = [];
+      for (const turn of turns) {
+        if (turn.user_message) {
+          hydrated.push({
+            id: `user-${turn.turn_id}`,
+            role: "user",
+            content: turn.user_message,
+          });
+        }
+        if (turn.assistant_response) {
+          hydrated.push({
+            id: `assistant-${turn.turn_id}`,
+            role: "assistant",
+            content: turn.assistant_response,
+            citations: Array.isArray(turn.citations) ? turn.citations : [],
+          });
+        }
+      }
+      setMessages(hydrated);
+    } catch (loadError) {
+      if (controller.signal.aborted || (loadError instanceof DOMException && loadError.name === "AbortError")) return;
+      if (conversationIdRef.current === conversationId) {
+        setError(loadError instanceof Error ? loadError.message : "Không thể tải lại cuộc trò chuyện");
+      }
+    } finally {
+      if (historyAbortRef.current === controller) {
+        historyAbortRef.current = null;
+      }
+      setLoadingConversationId((current) => (current === conversationId ? null : current));
+    }
+  }, [currentUid]);
+
+  useEffect(() => {
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
+    historyAbortRef.current?.abort();
+    historyAbortRef.current = null;
+    setLoading(false);
+    setLoadingConversationId(null);
+    setError("");
+    setActiveMessageId(null);
+    setExpandedCitationIds([]);
+    setEvidenceOpen(false);
+
+    if (!currentUid || !currentToken) {
+      restoredForUidRef.current = "";
+      userInteractedRef.current = false;
+      setConversations([]);
+      setHistoryLoaded(Boolean(currentUid));
+      setMessages([]);
+      const freshId = crypto.randomUUID();
+      conversationIdRef.current = freshId;
+      setActiveConversationId(freshId);
+      return;
+    }
+
+    const uidChanged = restoredForUidRef.current !== currentUid;
+    if (uidChanged) {
+      userInteractedRef.current = false;
+      setMessages([]);
+      const cached = readCachedConversations(currentUid);
+      setConversations(cached);
+      setHistoryLoaded(cached.length > 0);
+      const freshId = crypto.randomUUID();
+      conversationIdRef.current = freshId;
+      setActiveConversationId(freshId);
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+
+    void fetchConversations(50, controller.signal)
+      .then((serverItems) => {
+        if (cancelled) return;
+        setConversations(serverItems);
+        setHistoryLoaded(true);
+        writeCachedConversations(currentUid, serverItems);
+
+        if (uidChanged) {
+          restoredForUidRef.current = currentUid;
+          const savedActiveId = readActiveConversationId(currentUid);
+          if (
+            savedActiveId &&
+            !userInteractedRef.current &&
+            serverItems.some((item) => item.conversation_id === savedActiveId)
+          ) {
+            void openConversation(savedActiveId, currentUid);
+          } else if (savedActiveId && !serverItems.some((item) => item.conversation_id === savedActiveId)) {
+            writeActiveConversationId(currentUid, "");
+          }
+        }
+      })
+      .catch((fetchError) => {
+        if (cancelled || (fetchError instanceof DOMException && fetchError.name === "AbortError")) return;
+        setHistoryLoaded(true);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [currentUid, currentToken, openConversation]);
+
+  function createNewChat() {
+    userInteractedRef.current = true;
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
+    historyAbortRef.current?.abort();
+    historyAbortRef.current = null;
+    const nextId = crypto.randomUUID();
+    conversationIdRef.current = nextId;
+    setActiveConversationId(nextId);
+    if (currentUid) writeActiveConversationId(currentUid, "");
+    setLoading(false);
+    setLoadingConversationId(null);
     setMessages([]);
     setQuestion("");
     setError("");
@@ -119,6 +346,32 @@ export default function HomePage() {
     setExpandedCitationIds([]);
     setEvidenceOpen(false);
     setMobileMenuOpen(false);
+    window.setTimeout(() => inputRef.current?.focus(), 40);
+  }
+
+  async function handleDeleteConversation(event: MouseEvent<HTMLButtonElement>, conversationId: string) {
+    event.stopPropagation();
+    if (!conversationId || deletingConversationId === conversationId) return;
+    userInteractedRef.current = true;
+    const previousList = conversations;
+    const nextList = previousList.filter((item) => item.conversation_id !== conversationId);
+    setDeletingConversationId(conversationId);
+    setConversations(nextList);
+    if (currentUid) writeCachedConversations(currentUid, nextList);
+
+    if (conversationIdRef.current === conversationId) {
+      createNewChat();
+    }
+
+    try {
+      await deleteConversation(conversationId);
+    } catch (deleteError) {
+      setConversations(previousList);
+      if (currentUid) writeCachedConversations(currentUid, previousList);
+      setError(deleteError instanceof Error ? deleteError.message : "Không thể xóa đoạn chat");
+    } finally {
+      setDeletingConversationId((current) => (current === conversationId ? null : current));
+    }
   }
 
   function openSources() {
@@ -188,8 +441,33 @@ export default function HomePage() {
   async function submitQuestion(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const message = question.trim();
-    if (!message || loading) return;
-    setRecentQuestions((current) => [message, ...current.filter((item) => item !== message)].slice(0, 12));
+    if (!message || loading || loadingConversationId) return;
+    userInteractedRef.current = true;
+    const targetConversationId = conversationIdRef.current || crypto.randomUUID();
+    conversationIdRef.current = targetConversationId;
+    setActiveConversationId(targetConversationId);
+    if (currentUid) writeActiveConversationId(currentUid, targetConversationId);
+
+    const nowIso = new Date().toISOString();
+    setConversations((current) => {
+      const existing = current.find((item) => item.conversation_id === targetConversationId);
+      const nextItem: ConversationSummary = existing
+        ? { ...existing, updated_at: nowIso }
+        : {
+            conversation_id: targetConversationId,
+            title: message.slice(0, 240),
+            active_dataset_id: "",
+            updated_at: nowIso,
+          };
+      const updated = [nextItem, ...current.filter((item) => item.conversation_id !== targetConversationId)].slice(
+        0,
+        MAX_CACHED_CONVERSATIONS,
+      );
+      if (currentUid) writeCachedConversations(currentUid, updated);
+      return updated;
+    });
+    setHistoryLoaded(true);
+
     const userMessage: ChatMessage = { id: `user-${Date.now()}`, role: "user", content: message };
     setMessages((current) => [...current, userMessage]);
     setQuestion("");
@@ -209,19 +487,38 @@ export default function HomePage() {
           if (streamEvent.type === "final") setStreamStage("verified");
         },
         {
-          conversationId: conversationIdRef.current,
+          conversationId: targetConversationId,
           turnId: crypto.randomUUID(),
         },
         controller.signal,
       );
-      setMessages((current) => [...current, { id: `assistant-${Date.now()}`, role: "assistant", content: result.response, citations: result.citations }]);
+      if (conversationIdRef.current === targetConversationId) {
+        setMessages((current) => [
+          ...current,
+          { id: `assistant-${Date.now()}`, role: "assistant", content: result.response, citations: result.citations },
+        ]);
+      }
+      if (currentUid && currentToken) {
+        void fetchConversations(50)
+          .then((serverItems) => {
+            setConversations(serverItems);
+            writeCachedConversations(currentUid, serverItems);
+          })
+          .catch(() => {
+            // Keep optimistic list if silent background refresh fails
+          });
+      }
     } catch (requestError) {
       if (!(requestError instanceof DOMException && requestError.name === "AbortError")) {
-        setError(requestError instanceof Error ? requestError.message : "Không thể gửi câu hỏi");
+        if (conversationIdRef.current === targetConversationId) {
+          setError(requestError instanceof Error ? requestError.message : "Không thể gửi câu hỏi");
+        }
       }
     } finally {
-      streamAbortRef.current = null;
-      setLoading(false);
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+        setLoading(false);
+      }
     }
   }
 
@@ -313,11 +610,42 @@ export default function HomePage() {
 
           <section className="bhyt-sidebar-section bhyt-sidebar-recents" id="bhyt-sidebar-recents" aria-labelledby="bhyt-sidebar-recents-title">
             <h2 id="bhyt-sidebar-recents-title">Gần đây</h2>
-            {recentQuestions.length ? (
-              <nav className="bhyt-sidebar-list" aria-label="Câu hỏi đã tra cứu gần đây">
-                {recentQuestions.map((item) => <button className="bhyt-sidebar-list-item" key={item} type="button" title={item} onClick={() => chooseTopic(item)}><Icon name="chat" /><span>{item}</span></button>)}
+            {conversations.length ? (
+              <nav className="bhyt-sidebar-list" aria-label="Cuộc trò chuyện gần đây">
+                {conversations.map((item) => {
+                  const title = item.title || "Cuộc trò chuyện";
+                  const isActive = item.conversation_id === activeConversationId;
+                  return (
+                    <div className="bhyt-sidebar-history-row" key={item.conversation_id}>
+                      <button
+                        className={`bhyt-sidebar-list-item${isActive ? " is-active" : ""}`}
+                        type="button"
+                        title={title}
+                        aria-current={isActive ? "page" : undefined}
+                        onClick={() => void openConversation(item.conversation_id)}
+                      >
+                        <Icon name="chat" />
+                        <span>{title}</span>
+                      </button>
+                      <button
+                        className="bhyt-sidebar-delete-btn"
+                        type="button"
+                        aria-label={`Xóa đoạn chat: ${title}`}
+                        title="Xóa đoạn chat"
+                        disabled={deletingConversationId === item.conversation_id}
+                        onClick={(event) => void handleDeleteConversation(event, item.conversation_id)}
+                      >
+                        <Icon name="trash" />
+                      </button>
+                    </div>
+                  );
+                })}
               </nav>
-            ) : <p className="bhyt-sidebar-empty">Câu hỏi đã tra cứu sẽ hiện ở đây.</p>}
+            ) : !historyLoaded ? (
+              <p className="bhyt-sidebar-empty">Đang tải lịch sử...</p>
+            ) : (
+              <p className="bhyt-sidebar-empty">Câu hỏi đã tra cứu sẽ hiện ở đây.</p>
+            )}
           </section>
 
           <section className="bhyt-sidebar-section" id="bhyt-sidebar-api" aria-labelledby="bhyt-sidebar-api-title">
@@ -355,7 +683,14 @@ export default function HomePage() {
         </header>
 
         <div className="bhyt-chat-viewport" ref={streamRef} aria-live="polite">
-          {messages.length || loading ? (
+          {loadingConversationId ? (
+            <div className="bhyt-empty-state">
+              <div className="bhyt-history-loading">
+                <div className="login-btn-spinner" />
+                <span>Đang tải lại cuộc trò chuyện...</span>
+              </div>
+            </div>
+          ) : messages.length || loading ? (
             <div className="bhyt-message-stream">
               {messages.map((message) => message.role === "user" ? (
                 <div className="bhyt-message-row is-user" key={message.id}>
@@ -373,7 +708,11 @@ export default function HomePage() {
                 </section>
               ) : null}
             </div>
-          ) : <div className="bhyt-empty-state"><h1>Bạn muốn tra cứu điều gì?</h1></div>}
+          ) : (
+            <div className="bhyt-empty-state">
+              {error ? <div className="bhyt-error" role="alert">{error}</div> : <h1>Bạn muốn tra cứu điều gì?</h1>}
+            </div>
+          )}
         </div>
 
         <form className="bhyt-composer" onSubmit={submitQuestion}>
@@ -490,6 +829,7 @@ function Icon({ name }: { name: IconName }) {
     shield: <><path d="M12 2 20 5v6c0 5-3.4 9-8 11-4.6-2-8-6-8-11V5z"/><path d="m9 12 2 2 4-5"/></>,
     sidebar: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></>,
     spark: <><path d="M12 2c.6 5 2 7.4 7 8-5 .6-6.4 3-7 8-.6-5-2-7.4-7-8 5-.6 6.4-3 7-8Z"/><path d="M19 16c.2 1.7.8 2.8 2.5 3-1.7.2-2.3 1.3-2.5 3-.2-1.7-.8-2.8-2.5-3 1.7-.2 2.3-1.3 2.5-3Z"/></>,
+    trash: <><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></>,
     user: <><circle cx="12" cy="8" r="3"/><path d="M5 21a7 7 0 0 1 14 0"/></>,
   };
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;

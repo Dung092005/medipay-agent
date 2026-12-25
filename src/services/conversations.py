@@ -81,11 +81,11 @@ class ConversationStore:
                     {"lock_key": f"conversation:{conversation_key}"},
                 )
                 existing = await session.execute(
-                    text("SELECT owner_uid FROM conversations WHERE conversation_id = :conversation_id"),
+                    text("SELECT owner_uid, deleted_at FROM conversations WHERE conversation_id = :conversation_id"),
                     {"conversation_id": conversation_key},
                 )
-                owner = existing.scalar_one_or_none()
-                if owner is None:
+                row = existing.mappings().first()
+                if row is None:
                     await session.execute(
                         text(
                             """
@@ -100,8 +100,10 @@ class ConversationStore:
                             "dataset_id": dataset_id,
                         },
                     )
-                elif str(owner) != owner_uid:
+                elif str(row["owner_uid"]) != owner_uid:
                     raise ConversationStoreError("conversation does not belong to the authenticated user")
+                elif row["deleted_at"] is not None:
+                    raise ConversationStoreError("conversation has been deleted")
 
                 duplicate = await session.execute(
                     text("SELECT 1 FROM conversation_turns WHERE turn_id = :turn_id"),
@@ -160,7 +162,7 @@ class ConversationStore:
                 )
                 await session.execute(
                     text(
-                        "UPDATE conversations SET active_dataset_id = NULLIF(:dataset_id, '') "
+                        "UPDATE conversations SET active_dataset_id = NULLIF(:dataset_id, ''), updated_at = now() "
                         "WHERE conversation_id = :conversation_id"
                     ),
                     {"dataset_id": dataset_id, "conversation_id": conversation_key},
@@ -176,18 +178,31 @@ class ConversationStore:
                 return False
             raise
 
-    async def recent_turns(self, *, owner_uid: str, conversation_id: str, limit: int = MAX_HISTORY_TURNS) -> list[dict]:
+    async def recent_turns(
+        self,
+        *,
+        owner_uid: str,
+        conversation_id: str,
+        limit: int = MAX_HISTORY_TURNS,
+        max_limit: int = MAX_HISTORY_TURNS,
+    ) -> list[dict]:
         conversation_key = _uuid(conversation_id, "conversation_id")
-        bounded_limit = max(1, min(int(limit), MAX_HISTORY_TURNS))
+        upper_bound = max(1, min(int(max_limit), MAX_TURNS_PER_CONVERSATION))
+        bounded_limit = max(1, min(int(limit), upper_bound))
         async with session_scope() as session:
             result = await session.execute(
                 text(
                     """
-                    SELECT turn_id, user_message, assistant_response, dataset_id, citations, claims,
-                           anchors, created_at
-                    FROM conversation_turns
-                    WHERE owner_uid = :owner_uid AND conversation_id = :conversation_id
-                    ORDER BY turn_index DESC
+                    SELECT t.turn_id::text AS turn_id, t.user_message, t.assistant_response,
+                           COALESCE(t.dataset_id, '') AS dataset_id,
+                           t.citations, t.claims, t.anchors, t.created_at
+                    FROM conversation_turns t
+                    JOIN conversations c
+                      ON c.conversation_id = t.conversation_id
+                     AND c.owner_uid = t.owner_uid
+                     AND c.deleted_at IS NULL
+                    WHERE t.owner_uid = :owner_uid AND t.conversation_id = :conversation_id
+                    ORDER BY t.turn_index DESC
                     LIMIT :limit
                     """
                 ),
@@ -195,7 +210,13 @@ class ConversationStore:
             )
             rows = list(result.mappings())
         rows.reverse()
-        return [dict(row) for row in rows]
+        normalized: list[dict] = []
+        for row in rows:
+            item = dict(row)
+            item["turn_id"] = str(item["turn_id"])
+            item["dataset_id"] = str(item.get("dataset_id") or "")
+            normalized.append(item)
+        return normalized
 
     async def list_conversations(self, *, owner_uid: str, limit: int = 50) -> list[dict]:
         bounded_limit = max(1, min(int(limit), 50))
@@ -203,7 +224,8 @@ class ConversationStore:
             result = await session.execute(
                 text(
                     """
-                    SELECT conversation_id, title, COALESCE(active_dataset_id, '') AS active_dataset_id, updated_at
+                    SELECT conversation_id::text AS conversation_id, title,
+                           COALESCE(active_dataset_id, '') AS active_dataset_id, updated_at
                     FROM conversations
                     WHERE owner_uid = :owner_uid AND deleted_at IS NULL
                     ORDER BY updated_at DESC
@@ -212,7 +234,14 @@ class ConversationStore:
                 ),
                 {"owner_uid": owner_uid, "limit": bounded_limit},
             )
-            return [dict(row) for row in result.mappings()]
+            normalized: list[dict] = []
+            for row in result.mappings():
+                item = dict(row)
+                item["conversation_id"] = str(item["conversation_id"])
+                item["title"] = str(item.get("title") or "")
+                item["active_dataset_id"] = str(item.get("active_dataset_id") or "")
+                normalized.append(item)
+            return normalized
 
     async def delete(self, *, owner_uid: str, conversation_id: str) -> bool:
         conversation_key = _uuid(conversation_id, "conversation_id")

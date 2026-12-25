@@ -5037,6 +5037,93 @@ input:focus-visible {
   background: #e9ecef;
 }
 
+.bhyt-sidebar-history-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bhyt-sidebar-history-row .bhyt-sidebar-list-item {
+  flex: 1;
+  min-width: 0;
+  padding-right: 34px;
+}
+
+.bhyt-app .bhyt-sidebar-list-item.is-active {
+  color: #111827;
+  background: #e5e7eb;
+  font-weight: 500;
+}
+
+.bhyt-app .bhyt-sidebar-list-item.is-active svg {
+  color: #0f766e;
+}
+
+.bhyt-sidebar-delete-btn {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #6b7280;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 150ms ease, color 150ms ease, background 150ms ease;
+}
+
+.bhyt-sidebar-delete-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.bhyt-sidebar-history-row:hover .bhyt-sidebar-delete-btn,
+.bhyt-sidebar-history-row:focus-within .bhyt-sidebar-delete-btn {
+  opacity: 1;
+}
+
+.bhyt-sidebar-delete-btn:hover:not(:disabled) {
+  color: #b91c1c;
+  background: #fee2e2;
+}
+
+.bhyt-sidebar-delete-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.is-sidebar-collapsed .bhyt-sidebar-delete-btn {
+  display: none;
+}
+
+.is-sidebar-collapsed .bhyt-sidebar-history-row .bhyt-sidebar-list-item {
+  padding-right: 0;
+}
+
+.bhyt-history-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border: 1px solid #e5e7eb;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #4b5563;
+  font-size: 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+@media (hover: none) {
+  .bhyt-sidebar-delete-btn {
+    opacity: 0.85;
+  }
+}
+
 .bhyt-app .bhyt-sidebar-list-item svg,
 .bhyt-app .bhyt-sidebar-empty,
 .bhyt-app .bhyt-support-note,
