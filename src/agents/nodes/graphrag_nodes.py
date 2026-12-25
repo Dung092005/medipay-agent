@@ -193,6 +193,8 @@ def _pack_context(
         metadata_lines = []
         if item.document_type:
             metadata_lines.append(f"LOẠI VĂN BẢN: {item.document_type}")
+        if item.issued_date:
+            metadata_lines.append(f"NGÀY BAN HÀNH: {item.issued_date}")
         if item.effective_from:
             metadata_lines.append(f"HIỆU LỰC TỪ: {item.effective_from}")
         if item.effective_to:

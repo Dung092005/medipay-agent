@@ -304,3 +304,138 @@ async def test_retrieve_nests_child_span_names():
     assert relations == []
     repository.search_lexical.assert_awaited_once()
     repository.hydrate_chunks.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Luật số 51/2024/QH15 có hiệu lực từ ngày nào?",
+        "Tóm tắt điểm chính và hiệu lực hiện hành của Luật số 51/2024/QH15.",
+    ],
+)
+async def test_unverified_status_or_summary_query_retrieves_exact_document_passages(query):
+    @asynccontextmanager
+    async def fake_session_scope():
+        yield object()
+
+    doc = DocumentCandidate(
+        document_id="172923",
+        title="Luật Bảo hiểm y tế sửa đổi 2024",
+        so_ky_hieu="Luật số 51/2024/QH15",
+        ngay_co_hieu_luc="01/07/2025",
+        legal_status="Còn hiệu lực",
+        legal_status_verified=False,
+        answer_ready=True,
+    )
+    chunk = RetrievalResult(
+        chunk_id="chunk-51",
+        document_id="172923",
+        dataset_id="dataset-1",
+        title="Luật Bảo hiểm y tế sửa đổi 2024",
+        document_number="Luật số 51/2024/QH15",
+        section_title="Điều 2. Hiệu lực thi hành",
+        content="Luật này có hiệu lực thi hành từ ngày 01 tháng 7 năm 2025.",
+        text_sha256=sha256(b"eff").hexdigest(),
+        input_sha256=sha256(b"eff-in").hexdigest(),
+        channels=["semantic"],
+    )
+    repository = SimpleNamespace(
+        current_dataset_release=AsyncMock(return_value=("dataset-1", 1)),
+        find_documents=AsyncMock(return_value=[doc]),
+        resolve_legal_units=AsyncMock(return_value=[]),
+        expand_sibling_legal_units=AsyncMock(return_value=[]),
+        search_lexical=AsyncMock(return_value=[chunk]),
+        hydrate_chunks=AsyncMock(return_value=[chunk]),
+        document_ranking_metadata=AsyncMock(return_value={}),
+    )
+    runtime = GraphRagRuntime()
+    runtime._embeddings = SimpleNamespace(embed_query=AsyncMock(return_value=[0.1] * 1536))
+    runtime._vector_store = SimpleNamespace(
+        search=AsyncMock(
+            return_value=[
+                VectorHit("chunk-51", "172923", "", 0.9, sha256(b"eff-in").hexdigest())
+            ]
+        )
+    )
+    runtime._graph_store = SimpleNamespace(expand=AsyncMock(return_value=[]))
+
+    with (
+        patch("src.services.chat.session_scope", fake_session_scope),
+        patch("src.services.chat.GraphRepository", return_value=repository),
+    ):
+        bundle = await runtime.retrieve_bundle(query)
+
+    assert bundle.direct_response == ""
+    assert bundle.evidence
+    assert bundle.evidence[0].document_id == "172923"
+    doc_ids_searched = [
+        call.kwargs.get("document_ids")
+        for call in runtime._vector_store.search.await_args_list
+    ]
+    assert ["172923"] in doc_ids_searched
+    assert any(
+        call.kwargs.get("document_ids") == ["172923"]
+        for call in repository.search_lexical.await_args_list
+    )
+
+
+@pytest.mark.asyncio
+async def test_embedding_failure_with_neo4j_neighbors_falls_back_to_lexical():
+    from src.models.graph import Relation
+
+    @asynccontextmanager
+    async def fake_session_scope():
+        yield object()
+
+    doc = DocumentCandidate(
+        document_id="179920",
+        title="Nghị quyết 19/2025/NQ-HĐND",
+        so_ky_hieu="19/2025/NQ-HĐND",
+        legal_status="Còn hiệu lực",
+        legal_status_verified=False,
+        answer_ready=True,
+    )
+    neighbor = RetrievalResult(
+        chunk_id="chunk-17",
+        document_id="doc-17",
+        dataset_id="dataset-1",
+        title="Nghị quyết 17/2026/NQ-HĐND",
+        document_number="17/2026/NQ-HĐND",
+        content="Sửa đổi, bổ sung một số điều của Nghị quyết 19/2025/NQ-HĐND.",
+        channels=["lexical"],
+    )
+    relation = Relation(
+        relationship_id="rel-1",
+        source="Nghị quyết 17/2026/NQ-HĐND",
+        target="Nghị quyết 19/2025/NQ-HĐND",
+        source_id="doc-17",
+        target_id="179920",
+        relation_type="SỬA ĐỔI",
+        description="17/2026/NQ-HĐND sửa đổi 19/2025/NQ-HĐND",
+    )
+    repository = SimpleNamespace(
+        current_dataset_release=AsyncMock(return_value=("dataset-1", 1)),
+        find_documents=AsyncMock(return_value=[doc]),
+        resolve_legal_units=AsyncMock(return_value=[]),
+        expand_sibling_legal_units=AsyncMock(return_value=[]),
+        search_lexical=AsyncMock(return_value=[neighbor]),
+        hydrate_chunks=AsyncMock(return_value=[]),
+        document_ranking_metadata=AsyncMock(return_value={}),
+    )
+    runtime = GraphRagRuntime()
+    runtime._embeddings = SimpleNamespace(embed_query=AsyncMock(side_effect=RuntimeError("401")))
+    runtime._vector_store = SimpleNamespace(search=AsyncMock(return_value=[]))
+    runtime._graph_store = SimpleNamespace(expand=AsyncMock(return_value=[relation]))
+
+    with (
+        patch("src.services.chat.session_scope", fake_session_scope),
+        patch("src.services.chat.GraphRepository", return_value=repository),
+    ):
+        bundle = await runtime.retrieve_bundle(
+            "So sánh và nêu điểm mới khi 17/2026/NQ-HĐND sửa đổi, bổ sung 19/2025/NQ-HĐND."
+        )
+
+    assert bundle.evidence
+    assert bundle.relations == [relation]
+    runtime._vector_store.search.assert_not_awaited()

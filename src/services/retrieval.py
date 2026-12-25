@@ -273,7 +273,25 @@ def extract_internal_legal_references(values: Sequence[str]) -> list[str]:
     return found
 
 
+_SUBSTANTIVE_CONTENT_MARKERS = (
+    "tóm tắt", "điểm chính", "điểm mới", "nội dung chính", "nội dung cơ bản",
+    "nội dung quy định", "nội dung của", "phân tích", "quy định gì", "quy định về",
+    "quy định như thế nào", "điều kiện", "mức hưởng", "mức đóng", "mức hỗ trợ",
+    "quyền lợi", "thủ tục", "đối tượng", "chi tiết", "giải thích", "so sánh",
+    "khác nhau", "thay đổi gì", "như thế nào", "ra sao",
+)
+
+
+def _asks_substantive_content(query: str) -> bool:
+    lowered = " ".join(query.casefold().split())
+    return bool(_LEGAL_LABEL.search(query)) or any(
+        marker in lowered for marker in _SUBSTANTIVE_CONTENT_MARKERS
+    )
+
+
 def is_metadata_question(query: str) -> bool:
+    if _asks_substantive_content(query):
+        return False
     lowered = query.casefold()
     return bool(extract_document_numbers(query)) and any(
         token in lowered

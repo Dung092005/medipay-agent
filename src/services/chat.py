@@ -65,7 +65,7 @@ class ChatProviderError(RuntimeError):
 # Bump whenever ranking/selection semantics change.  This is part of each
 # in-process cache namespace, so an answer produced before the domain/scope
 # policy cannot be replayed after a rolling deployment.
-_RETRIEVAL_POLICY_VERSION = "hybrid-v12-jurisdiction-sector-fast-policy"
+_RETRIEVAL_POLICY_VERSION = "hybrid-v13-exact-doc-summary-routing"
 logger = logging.getLogger(__name__)
 _ProviderResult = TypeVar("_ProviderResult")
 
@@ -692,7 +692,7 @@ class GraphRagRuntime:
                 signature_matches = [
                     candidate
                     for candidate in exact_candidates
-                    if normalize_identifier(candidate.so_ky_hieu) in exact_signatures
+                    if matches_document_signatures(candidate.so_ky_hieu, exact_signatures)
                 ]
                 if signature_matches:
                     exact_candidates = signature_matches
@@ -702,6 +702,7 @@ class GraphRagRuntime:
                     and (intent == "lookup" or is_simple_status_metadata_question(query))
                     and len(exact_candidates) == 1
                     and exact_candidates[0].answer_ready
+                    and (not requires_evidence_verification(query) or exact_candidates[0].legal_status_verified)
                 ):
                     document = exact_candidates[0]
                     return RetrievalBundle(
@@ -758,7 +759,9 @@ class GraphRagRuntime:
                 # historical year from starving retrieval of the governing
                 # current statute.
                 if (
-                    re.search(r"\b(?:19|20)\d{2}\b", query)
+                    document_recall_enabled
+                    and hasattr(repository, "search_title_documents")
+                    and re.search(r"\b(?:19|20)\d{2}\b", query)
                     and any(marker in query.casefold() for marker in ("hiện nay", "hiện hành"))
                 ):
                     current_title_query = re.sub(r"\b(?:19|20)\d{2}\b", " ", query)
@@ -816,7 +819,13 @@ class GraphRagRuntime:
                         )
                     )[: settings.retrieval_candidate_k]
                 document_semantic_candidate_ids = list(
-                    dict.fromkeys([*title_document_ids, *document_recall_ids])
+                    dict.fromkeys(
+                        [
+                            *(exact_document_ids if intent != "lookup" else []),
+                            *title_document_ids,
+                            *document_recall_ids,
+                        ]
+                    )
                 )[: settings.retrieval_candidate_k]
                 # The document-wide lexical scan is more expensive than a
                 # Qdrant filter.  It needs only the strongest candidates;
@@ -1096,12 +1105,14 @@ class GraphRagRuntime:
                         # crowd out a short operative clause.
                         limit=min(200, settings.retrieval_candidate_k * 4),
                     )
-                    seen_document_ids: set[str] = set()
+                    exact_document_ids_set = set(exact_document_ids)
+                    doc_counts: dict[str, int] = {}
                     document_recall_operatives = []
                     for item in lexical_document_rows:
-                        if item.document_id in seen_document_ids:
+                        limit_for_doc = 4 if item.document_id in exact_document_ids_set else 1
+                        if doc_counts.get(item.document_id, 0) >= limit_for_doc:
                             continue
-                        seen_document_ids.add(item.document_id)
+                        doc_counts[item.document_id] = doc_counts.get(item.document_id, 0) + 1
                         document_recall_operatives.append(item)
                         if len(document_recall_operatives) >= min(24, settings.retrieval_candidate_k):
                             break
@@ -1383,7 +1394,14 @@ class GraphRagRuntime:
                 channels["document_operatives"] = document_operatives
 
             graph_results: list = []
-            seed_ids = list(dict.fromkeys(item.document_id for item in weighted_rrf(channels, limit=6)))
+            seed_ids = list(
+                dict.fromkeys(
+                    [
+                        *exact_document_ids,
+                        *(item.document_id for item in weighted_rrf(channels, limit=6)),
+                    ]
+                )
+            )[:6]
             # Graph traversal is valuable for an explicit reference chain or
             # a named instrument's temporal history.  For an ordinary
             # "hiện hành" question it adds a remote hop and a second database
@@ -1422,13 +1440,17 @@ class GraphRagRuntime:
                                 limit=settings.graph_evidence_limit,
                             )
                         )
-                        graph_vector_hits = await self._search_vectors(
-                            vector,
-                            query_text=query,
-                            dataset_id=dataset_id,
-                            document_ids=related_ids,
-                            limit=settings.graph_evidence_limit,
-                            score_threshold=settings.semantic_similarity_threshold,
+                        graph_vector_hits = (
+                            await self._search_vectors(
+                                vector,
+                                query_text=query,
+                                dataset_id=dataset_id,
+                                document_ids=related_ids,
+                                limit=settings.graph_evidence_limit,
+                                score_threshold=settings.semantic_similarity_threshold,
+                            )
+                            if vector is not None and len(vector) == settings.embedding_dimensions
+                            else []
                         )
                         graph_lexical = await graph_lexical_task
                         async with session_scope() as graph_session:
@@ -1466,7 +1488,7 @@ class GraphRagRuntime:
                 # diversity.
                 max_per_document=(
                     max(settings.max_chunks_per_document, 6)
-                    if requires_clause_expansion(query)
+                    if (requires_clause_expansion(query) or exact_document_ids)
                     else settings.max_chunks_per_document
                 ),
             )
@@ -2267,6 +2289,13 @@ def _format_metadata_answer(
 
 def _answer_format_instruction(query: str) -> str:
     """Keep generation concise and deterministic by retrieval intent."""
+    lowered = query.casefold()
+    if any(marker in lowered for marker in ("tóm tắt", "điểm chính", "điểm mới", "phân tích", "so sánh")):
+        return (
+            "Trình bày rõ: (1) Hiệu lực và mốc thời gian áp dụng theo nguồn; "
+            "(2) Các điểm chính, nội dung nổi bật hoặc điểm sửa đổi kèm điều/khoản; "
+            "(3) Văn bản liên quan (nếu có trong nguồn), tối đa 8 gạch đầu dòng và không suy diễn."
+        )
     intent = retrieval_intent(query)
     if intent in {"lookup", "legal_unit"}:
         return "Trả lời tối đa 5 gạch đầu dòng, nêu đúng điều/khoản và không suy diễn."
