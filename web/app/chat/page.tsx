@@ -558,13 +558,10 @@ export default function HomePage() {
         <nav>
           <Link className="bhyt-rail-item" href="/" aria-label="Trang giới thiệu" title="Trang giới thiệu"><Icon name="home" /></Link>
           <a className="bhyt-rail-item is-active" href="#main-chat" aria-label="Trợ lý tra cứu" title="Trợ lý tra cứu"><Icon name="chat" /></a>
-          <button className="bhyt-rail-item" type="button" aria-label="Chủ đề BHYT" title="Chủ đề BHYT" onClick={() => document.getElementById("bhyt-sidebar-topics")?.scrollIntoView({ behavior: "smooth" })}><Icon name="book" /></button>
-          <button className="bhyt-rail-item" type="button" aria-label="Tra cứu gần đây" title="Tra cứu gần đây" onClick={() => document.getElementById("bhyt-sidebar-recents")?.scrollIntoView({ behavior: "smooth" })}><Icon name="history" /></button>
           <Link className="bhyt-rail-item" href="/developers" aria-label="Lấy API Key" title="Lấy API Key"><Icon name="key" /></Link>
           {user?.role === "admin" ? (
             <Link className="bhyt-rail-item" href="/admin/review" aria-label="Cổng quản trị" title="Cổng quản trị"><Icon name="shield" /></Link>
           ) : null}
-          <button className="bhyt-rail-item" type="button" aria-label="Trợ giúp" title="Trợ giúp" onClick={() => inputRef.current?.focus()}><Icon name="help" /></button>
         </nav>
         <div className="bhyt-rail-account">
           <button

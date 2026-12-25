@@ -5078,6 +5078,7 @@ input:focus-visible {
   color: #2d3837;
   font-size: 13.5px;
   font-weight: 450;
+  text-decoration: none;
 }
 
 .bhyt-app .bhyt-sidebar-list-item:hover {
