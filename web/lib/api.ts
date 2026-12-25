@@ -702,3 +702,193 @@ export async function fetchAdminDocumentDetail(docId: string): Promise<CorpusDoc
     "Không thể đọc nội dung văn bản",
   );
 }
+
+/* ── Public Legal Timeline (/timeline) ───────────────────────────────── */
+
+export type TimelineState = "effective" | "not_yet_effective" | "expired" | "unknown";
+export type TimelineRelationCategory = "repeal" | "amend" | "guide" | "reference";
+
+export type TimelineSuggestItem = {
+  doc_id: string;
+  so_ky_hieu: string;
+  title: string;
+  doc_type: string;
+  issuing_body: string;
+  pham_vi: string;
+  province: string;
+  issue_date: string;
+  effective_from: string;
+  effective_to: string;
+  legal_status: string;
+  source_url: string;
+  tier: LegalTier;
+  degree: number;
+};
+
+export type TimelineSuggestResponse = {
+  dataset_id: string;
+  query: string;
+  total: number;
+  items: TimelineSuggestItem[];
+};
+
+export type TimelineChunkSnippet = {
+  chunk_id: string;
+  chunk_order: number;
+  section_title: string;
+  text: string;
+};
+
+export type TimelineDocumentItem = {
+  doc_id: string;
+  so_ky_hieu: string;
+  title: string;
+  doc_type: string;
+  issuing_body: string;
+  pham_vi: string;
+  province: string;
+  issue_date: string;
+  effective_from: string;
+  effective_to: string;
+  legal_status: string;
+  source_url: string;
+  tier: LegalTier;
+  chunks_count: number;
+  degree: number;
+  state_at_date: TimelineState;
+  is_query: boolean;
+  relation_to_query: string;
+  relation_category: TimelineRelationCategory | "self";
+  adverse: boolean;
+};
+
+export type TimelineEventItem = {
+  id: string;
+  source_doc_id: string;
+  source_number: string;
+  source_title: string;
+  source_effective_from: string;
+  target_doc_id: string;
+  target_number: string;
+  target_title: string;
+  relation: string;
+  category: TimelineRelationCategory;
+  adverse: boolean;
+};
+
+export type TimelineAlertItem = {
+  actor_doc_id: string;
+  actor_number: string;
+  actor_title: string;
+  relation: string;
+  category: "repeal" | "amend";
+  effective_from: string;
+  state_at_date: TimelineState;
+};
+
+export type TimelineStats = {
+  total_documents: number;
+  total_events: number;
+  amend_count: number;
+  repeal_count: number;
+  guide_count: number;
+  reference_count: number;
+};
+
+export type LegalTimelineResponse = {
+  dataset_id: string;
+  as_of: string;
+  degraded: boolean;
+  query_document: TimelineDocumentItem;
+  alerts: TimelineAlertItem[];
+  documents: TimelineDocumentItem[];
+  events: TimelineEventItem[];
+  stats: TimelineStats;
+};
+
+export type TimelineDocumentPreviewResponse = {
+  dataset_id: string;
+  doc_id: string;
+  so_ky_hieu: string;
+  title: string;
+  doc_type: string;
+  issuing_body: string;
+  pham_vi: string;
+  province: string;
+  issue_date: string;
+  effective_from: string;
+  effective_to: string;
+  legal_status: string;
+  source_url: string;
+  tier: LegalTier;
+  chunks_count: number;
+  chunks: TimelineChunkSnippet[];
+};
+
+async function readTimelineError(response: Response, fallback: string): Promise<string> {
+  try {
+    const payload = (await response.json()) as { message?: string; detail?: string };
+    return payload?.message || payload?.detail || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function fetchTimelineSuggestions(
+  q = "",
+  limit = 12,
+  signal?: AbortSignal,
+): Promise<TimelineSuggestResponse> {
+  const qs = new URLSearchParams();
+  if (q.trim()) qs.set("q", q.trim());
+  qs.set("limit", String(limit));
+  const response = await fetch(`${getApiUrl()}/api/v1/timeline/suggest?${qs.toString()}`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(await readTimelineError(response, "Không thể gợi ý văn bản pháp lý"));
+  }
+  return (await response.json()) as TimelineSuggestResponse;
+}
+
+export async function fetchLegalTimeline(
+  doc: string,
+  asOf?: string,
+  hops = 1,
+  signal?: AbortSignal,
+): Promise<LegalTimelineResponse> {
+  const qs = new URLSearchParams({ doc: doc.trim(), hops: String(hops) });
+  if (asOf) qs.set("as_of", asOf);
+  const response = await fetch(`${getApiUrl()}/api/v1/timeline?${qs.toString()}`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(await readTimelineError(response, "Không thể dựng dòng thời gian pháp lý"));
+  }
+  return (await response.json()) as LegalTimelineResponse;
+}
+
+export async function fetchTimelineDocumentPreview(
+  docId: string,
+  signal?: AbortSignal,
+): Promise<TimelineDocumentPreviewResponse> {
+  const response = await fetch(
+    `${getApiUrl()}/api/v1/timeline/document/${encodeURIComponent(docId)}`,
+    {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      signal,
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await readTimelineError(response, "Không thể đọc trích đoạn văn bản"));
+  }
+  return (await response.json()) as TimelineDocumentPreviewResponse;
+}

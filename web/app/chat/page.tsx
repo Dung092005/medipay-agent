@@ -558,6 +558,7 @@ export default function HomePage() {
         <nav>
           <Link className="bhyt-rail-item" href="/" aria-label="Trang giới thiệu" title="Trang giới thiệu"><Icon name="home" /></Link>
           <a className="bhyt-rail-item is-active" href="#main-chat" aria-label="Trợ lý tra cứu" title="Trợ lý tra cứu"><Icon name="chat" /></a>
+          <Link className="bhyt-rail-item" href="/timeline" aria-label="Dòng thời gian pháp lý" title="Dòng thời gian pháp lý"><Icon name="history" /></Link>
           <Link className="bhyt-rail-item" href="/developers" aria-label="Lấy API Key" title="Lấy API Key"><Icon name="key" /></Link>
           {user?.role === "admin" ? (
             <Link className="bhyt-rail-item" href="/admin/review" aria-label="Cổng quản trị" title="Cổng quản trị"><Icon name="shield" /></Link>
@@ -662,8 +663,11 @@ export default function HomePage() {
           </section>
 
           <section className="bhyt-sidebar-section" id="bhyt-sidebar-api" aria-labelledby="bhyt-sidebar-api-title">
-            <h2 id="bhyt-sidebar-api-title">Nhà phát triển</h2>
-            <nav className="bhyt-sidebar-list" aria-label="Công cụ API">
+            <h2 id="bhyt-sidebar-api-title">Công cụ</h2>
+            <nav className="bhyt-sidebar-list" aria-label="Công cụ tra cứu và API">
+              <Link className="bhyt-sidebar-list-item" href="/timeline" title="Tra cứu lịch sử sửa đổi và hiệu lực văn bản BHYT">
+                <Icon name="history" /><span>Dòng thời gian pháp lý</span>
+              </Link>
               <Link className="bhyt-sidebar-list-item" href="/developers" title="Tạo và quản lý API Key MediPay">
                 <Icon name="key" /><span>Lấy API Key</span>
               </Link>

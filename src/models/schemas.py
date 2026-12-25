@@ -436,3 +436,124 @@ class CorpusDocumentDetailResponse(ApiModel):
     degree: int = 0
     neighbors: list[CorpusDocumentNeighbor] = Field(default_factory=list)
     chunks: list[CorpusDocumentChunk] = Field(default_factory=list)
+
+
+TimelineState = Literal["effective", "not_yet_effective", "expired", "unknown"]
+TimelineRelationCategory = Literal["repeal", "amend", "guide", "reference"]
+
+
+class TimelineSuggestItem(ApiModel):
+    doc_id: str
+    so_ky_hieu: str = ""
+    title: str = ""
+    doc_type: str = ""
+    issuing_body: str = ""
+    pham_vi: str = ""
+    province: str = ""
+    issue_date: str = ""
+    effective_from: str = ""
+    effective_to: str = ""
+    legal_status: str = ""
+    source_url: str = ""
+    tier: Literal["law", "decree", "circular", "decision", "local"] = "decision"
+    degree: int = 0
+
+
+class TimelineSuggestResponse(ApiModel):
+    dataset_id: str = ""
+    query: str = ""
+    total: int = 0
+    items: list[TimelineSuggestItem] = Field(default_factory=list)
+
+
+class TimelineChunkSnippet(ApiModel):
+    chunk_id: str
+    chunk_order: int = 0
+    section_title: str = ""
+    text: str = ""
+
+
+class TimelineDocumentItem(ApiModel):
+    doc_id: str
+    so_ky_hieu: str = ""
+    title: str = ""
+    doc_type: str = ""
+    issuing_body: str = ""
+    pham_vi: str = ""
+    province: str = ""
+    issue_date: str = ""
+    effective_from: str = ""
+    effective_to: str = ""
+    legal_status: str = ""
+    source_url: str = ""
+    tier: Literal["law", "decree", "circular", "decision", "local"] = "decision"
+    chunks_count: int = 0
+    degree: int = 0
+    state_at_date: TimelineState = "unknown"
+    is_query: bool = False
+    relation_to_query: str = ""
+    relation_category: TimelineRelationCategory | Literal["self"] = "reference"
+    adverse: bool = False
+
+
+class TimelineEventItem(ApiModel):
+    id: str
+    source_doc_id: str
+    source_number: str = ""
+    source_title: str = ""
+    source_effective_from: str = ""
+    target_doc_id: str
+    target_number: str = ""
+    target_title: str = ""
+    relation: str
+    category: TimelineRelationCategory = "reference"
+    adverse: bool = False
+
+
+class TimelineAlertItem(ApiModel):
+    actor_doc_id: str
+    actor_number: str = ""
+    actor_title: str = ""
+    relation: str
+    category: Literal["repeal", "amend"] = "amend"
+    effective_from: str = ""
+    state_at_date: TimelineState = "unknown"
+
+
+class TimelineStats(ApiModel):
+    total_documents: int = 0
+    total_events: int = 0
+    amend_count: int = 0
+    repeal_count: int = 0
+    guide_count: int = 0
+    reference_count: int = 0
+
+
+class LegalTimelineResponse(ApiModel):
+    dataset_id: str = ""
+    as_of: str
+    degraded: bool = False
+    query_document: TimelineDocumentItem
+    alerts: list[TimelineAlertItem] = Field(default_factory=list)
+    documents: list[TimelineDocumentItem] = Field(default_factory=list)
+    events: list[TimelineEventItem] = Field(default_factory=list)
+    stats: TimelineStats = Field(default_factory=TimelineStats)
+
+
+class TimelineDocumentPreviewResponse(ApiModel):
+    dataset_id: str = ""
+    doc_id: str
+    so_ky_hieu: str = ""
+    title: str = ""
+    doc_type: str = ""
+    issuing_body: str = ""
+    pham_vi: str = ""
+    province: str = ""
+    issue_date: str = ""
+    effective_from: str = ""
+    effective_to: str = ""
+    legal_status: str = ""
+    source_url: str = ""
+    tier: Literal["law", "decree", "circular", "decision", "local"] = "decision"
+    chunks_count: int = 0
+    chunks: list[TimelineChunkSnippet] = Field(default_factory=list)
