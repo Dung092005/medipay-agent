@@ -661,6 +661,7 @@
             <a href="#architecture"><span data-vi="Kiến trúc" data-en="Architecture">Kiến trúc</span></a>
             <a href="#bhyt-topics"><span data-vi="Tra cứu" data-en="Explore">Tra cứu</span></a>
             <a href="#platform-ecosystem"><span data-vi="Nền tảng" data-en="Platform">Nền tảng</span></a>
+            <a href="#hardware-kiosk"><span data-vi="Kiosk IoT" data-en="Voice Kiosk">Kiosk IoT</span></a>
             <a href="#source-library"><span data-vi="Căn cứ" data-en="Sources">Căn cứ</span></a>
           </nav>
           <button class="language-toggle" type="button" aria-label="Chuyển sang tiếng Anh" aria-pressed="false">
@@ -1300,6 +1301,179 @@
   .audience-col strong { display: block; font-size: 15px; font-weight: 650; color: #0d0d0c; }
   .audience-col p { margin: 6px 0 0; color: rgba(13, 13, 12, .62); font-size: 13.5px; line-height: 1.55; }
 
+  /* ── Section: Hardware Voice Kiosk ── */
+  #hardware-kiosk {
+    padding: 96px clamp(24px, 7.78vw, 112px) 104px;
+    color: #0d0d0c;
+    background: #f4efe6;
+    border-top: 1px solid rgba(13, 13, 12, .08);
+    font-family: "Inter Tight", Inter, Arial, sans-serif;
+  }
+  #hardware-kiosk * { box-sizing: border-box; }
+  .kiosk-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.18fr) minmax(0, .82fr);
+    gap: clamp(28px, 4.5vw, 60px);
+    align-items: center;
+  }
+  .kiosk-media-card {
+    background: #ffffff;
+    border: 1px solid rgba(13, 13, 12, .11);
+    border-radius: 20px;
+    padding: 16px;
+    box-shadow: 0 18px 46px rgba(13, 13, 12, .06);
+  }
+  .kiosk-media-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+    padding: 0 2px;
+  }
+  .kiosk-live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: #104e4b;
+    font-size: 12px;
+    font-weight: 650;
+  }
+  .kiosk-live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: #15803d;
+    box-shadow: 0 0 0 3px rgba(21, 128, 61, .16);
+    flex-shrink: 0;
+  }
+  .kiosk-quality-badge {
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #e7f3ef;
+    color: #104e4b;
+    font-size: 11px;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .kiosk-video-frame {
+    position: relative;
+    overflow: hidden;
+    border-radius: 12px;
+    background: #0f1716;
+  }
+  .kiosk-video {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    display: block;
+    background: #0f1716;
+    object-fit: cover;
+  }
+  .kiosk-spec-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .kiosk-spec-pill {
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: #f4efe6;
+    border: 1px solid rgba(13, 13, 12, .08);
+    color: rgba(13, 13, 12, .74);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .kiosk-copy h2 {
+    margin: 0;
+    font-size: clamp(28px, 3.4vw, 44px);
+    font-weight: 550;
+    line-height: 1.06;
+    letter-spacing: -.045em;
+  }
+  .kiosk-lead {
+    margin: 16px 0 0;
+    color: rgba(13, 13, 12, .68);
+    font-size: 15px;
+    line-height: 1.65;
+  }
+  .kiosk-points {
+    list-style: none;
+    margin: 22px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 12px;
+  }
+  .kiosk-points li {
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, .72);
+    border: 1px solid rgba(13, 13, 12, .08);
+  }
+  .kiosk-points strong {
+    display: block;
+    font-size: 13.5px;
+    font-weight: 650;
+    color: #0d0d0c;
+  }
+  .kiosk-points p {
+    margin: 4px 0 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: rgba(13, 13, 12, .64);
+  }
+  .kiosk-flow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 20px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #104e4b;
+  }
+  .kiosk-flow-step {
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: #e7f3ef;
+    border: 1px solid rgba(23, 107, 103, .16);
+  }
+  .kiosk-flow-arrow { color: rgba(16, 78, 75, .55); }
+  .kiosk-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-top: 24px;
+  }
+  .kiosk-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 11px 18px;
+    border-radius: 999px;
+    background: #176b67;
+    color: #ffffff;
+    font-size: 13.5px;
+    font-weight: 650;
+    text-decoration: none;
+    transition: background .16s ease, transform .16s ease;
+  }
+  .kiosk-btn-primary:hover { background: #104e4b; transform: translateY(-1px); }
+  .kiosk-btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    color: #176b67;
+    font-size: 13.5px;
+    font-weight: 650;
+    text-decoration: none;
+  }
+  .kiosk-btn-secondary:hover { text-decoration: underline; text-underline-offset: 4px; }
+  @media (max-width: 980px) {
+    .kiosk-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+
   /* ── Section: Source Library ── */
   #source-library {
     display: grid;
@@ -1759,6 +1933,71 @@
     <div class="audience-col">
       <strong data-vi="Cơ sở y tế &amp; Đội ngũ kỹ thuật" data-en="Hospitals &amp; Engineering Teams">Cơ sở y tế &amp; Đội ngũ kỹ thuật</strong>
       <p data-vi="Nhúng tri thức pháp luật BHYT qua REST API chuẩn mà không can thiệp vào hệ thống HIS hiện hữu." data-en="Embed grounded BHYT legal reasoning via standard REST APIs without touching existing HIS software.">Nhúng tri thức pháp luật BHYT qua REST API chuẩn mà không can thiệp vào hệ thống HIS hiện hữu.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 4B. HARDWARE VOICE KIOSK -->
+<section id="hardware-kiosk" aria-labelledby="hardware-kiosk-title">
+  <div class="kiosk-grid">
+    <div class="kiosk-media-card">
+      <div class="kiosk-media-bar">
+        <span class="kiosk-live-pill">
+          <span class="kiosk-live-dot" aria-hidden="true"></span>
+          <span data-vi="Nguyên mẫu phần cứng thực tế · ESP32 Voice Kiosk" data-en="Live hardware prototype · ESP32 Voice Kiosk">Nguyên mẫu phần cứng thực tế · ESP32 Voice Kiosk</span>
+        </span>
+        <span class="kiosk-quality-badge" data-vi="HD 720p · Có tiếng" data-en="HD 720p · Audio">HD 720p · Có tiếng</span>
+      </div>
+      <div class="kiosk-video-frame">
+        <video
+          class="kiosk-video"
+          controls
+          playsinline
+          preload="metadata"
+          poster="/images/medipay-kiosk-poster.jpg"
+        >
+          <source src="/videos/medipay-kiosk-demo.mp4" type="video/mp4">
+        </video>
+      </div>
+      <div class="kiosk-spec-row">
+        <span class="kiosk-spec-pill" data-vi="Nguồn 5V độc lập" data-en="5V standalone">Nguồn 5V độc lập</span>
+        <span class="kiosk-spec-pill" data-vi="AWS Voice Gateway" data-en="AWS Voice Gateway">AWS Voice Gateway</span>
+        <span class="kiosk-spec-pill" data-vi="Giọng Việt 1.22×" data-en="1.22× VN Speech">Giọng Việt 1.22×</span>
+      </div>
+    </div>
+
+    <div class="kiosk-copy">
+      <p class="mp-eyebrow" data-vi="Triển khai thực tế · Phần cứng bệnh viện" data-en="Real-World Deployment · Hospital Hardware">Triển khai thực tế · Phần cứng bệnh viện</p>
+      <h2 id="hardware-kiosk-title" data-vi="MediPay Voice Kiosk — trợ lý giọng nói đặt tại quầy tiếp đón." data-en="MediPay Voice Kiosk — voice assistant for hospital reception desks.">MediPay Voice Kiosk — trợ lý giọng nói đặt tại quầy tiếp đón.</h2>
+      <p class="kiosk-lead" data-vi="Không chỉ là web chat: nguyên mẫu ESP32 độc lập kết nối Wi-Fi tới AWS Voice Gateway và MediPay Developer API (sk_live_...) để lắng nghe và giải đáp BHYT bằng giọng nói tiếng Việt có căn cứ — không cần máy tính tại quầy." data-en="Beyond web chat: our standalone ESP32 prototype connects over Wi-Fi to AWS Voice Gateway and the MediPay Developer API (sk_live_...) to listen and answer Vietnamese BHYT questions aloud with grounded citations — no PC required.">Không chỉ là web chat: nguyên mẫu ESP32 độc lập kết nối Wi-Fi tới AWS Voice Gateway và MediPay Developer API (sk_live_...) để lắng nghe và giải đáp BHYT bằng giọng nói tiếng Việt có căn cứ — không cần máy tính tại quầy.</p>
+
+      <ul class="kiosk-points">
+        <li>
+          <strong data-vi="Hoạt động độc lập 24/7" data-en="Standalone 24/7 operation">Hoạt động độc lập 24/7</strong>
+          <p data-vi="Chỉ cần nguồn 5V hoặc sạc dự phòng và Wi-Fi, không cần máy tính hay can thiệp vào hệ thống HIS hiện hữu." data-en="Runs on 5V USB power or a power bank over Wi-Fi with zero PC footprint and no changes to existing HIS software.">Chỉ cần nguồn 5V hoặc sạc dự phòng và Wi-Fi, không cần máy tính hay can thiệp vào hệ thống HIS hiện hữu.</p>
+        </li>
+        <li>
+          <strong data-vi="Dễ dùng cho người cao tuổi" data-en="Accessible for older patients">Dễ dùng cho người cao tuổi</strong>
+          <p data-vi="Bệnh nhân tại bệnh viện tuyến huyện, trạm y tế xã chỉ cần bấm nút và nói tiếng Việt tự nhiên để nghe hướng dẫn." data-en="Patients at district hospitals or commune health stations simply press a button and speak Vietnamese naturally.">Bệnh nhân tại bệnh viện tuyến huyện, trạm y tế xã chỉ cần bấm nút và nói tiếng Việt tự nhiên để nghe hướng dẫn.</p>
+        </li>
+        <li>
+          <strong data-vi="Chi phí thấp, dễ nhân rộng" data-en="Low cost, easy to scale">Chi phí thấp, dễ nhân rộng</strong>
+          <p data-vi="Dùng chung lõi GraphRAG 319 văn bản qua Developer API (sk_live_...), thuận tiện trang bị đồng loạt ở nhiều quầy." data-en="Shares the same 319-document GraphRAG core via Developer API keys (sk_live_...), ready to roll out across multiple desks.">Dùng chung lõi GraphRAG 319 văn bản qua Developer API (sk_live_...), thuận tiện trang bị đồng loạt ở nhiều quầy.</p>
+        </li>
+      </ul>
+
+      <div class="kiosk-flow" aria-label="Luồng xử lý phần cứng">
+        <span class="kiosk-flow-step" data-vi="ESP32 Mic/Loa" data-en="ESP32 Mic/Speaker">ESP32 Mic/Loa</span>
+        <span class="kiosk-flow-arrow" aria-hidden="true">→</span>
+        <span class="kiosk-flow-step" data-vi="AWS STT/TTS" data-en="AWS STT/TTS">AWS STT/TTS</span>
+        <span class="kiosk-flow-arrow" aria-hidden="true">→</span>
+        <span class="kiosk-flow-step" data-vi="MediPay API" data-en="MediPay API">MediPay API</span>
+      </div>
+
+      <div class="kiosk-actions">
+        <a class="kiosk-btn-primary" href="/developers" data-vi="Tạo API Key tích hợp ↗" data-en="Create API Key ↗">Tạo API Key tích hợp ↗</a>
+        <a class="kiosk-btn-secondary" href="/chat" data-vi="Thử bản Web Chat →" data-en="Try Web Chat →">Thử bản Web Chat →</a>
+      </div>
     </div>
   </div>
 </section>

@@ -294,6 +294,57 @@
   color: #365056;
 }
 
+.kioskGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 20px;
+  align-items: center;
+  margin-top: 14px;
+}
+
+.kioskVideoWrap {
+  overflow: hidden;
+  border-radius: 12px;
+  background: #0f1716;
+  border: 1px solid #d5e2df;
+}
+
+.kioskVideo {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  display: block;
+  object-fit: cover;
+  background: #0f1716;
+}
+
+.kioskMeta {
+  display: grid;
+  gap: 14px;
+}
+
+.kioskSteps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #104e4b;
+}
+
+.kioskSteps span:nth-child(odd) {
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: #e8f5f1;
+  border: 1px solid #c5e3da;
+}
+
+@media (max-width: 820px) {
+  .kioskGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 650px) {
   .content {
     padding: 24px 12px;

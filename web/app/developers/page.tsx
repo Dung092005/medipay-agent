@@ -568,6 +568,57 @@ function DeveloperConsole() {
             </div>
           ) : null}
         </section>
+
+        <section id="hardware-showcase" className={styles.panel}>
+          <h2>Ứng dụng thực tế — MediPay Voice Kiosk (ESP32)</h2>
+          <p>
+            Thiết bị phần cứng độc lập sử dụng chính API Key (<code>sk_live_...</code>) cấp trên cổng
+            này để kết nối Wi-Fi qua <strong>AWS Voice Gateway</strong> và gọi{" "}
+            <code>POST /api/v1/developer/chat</code>, sẵn sàng triển khai tại quầy tiếp đón bệnh viện
+            và trạm y tế xã.
+          </p>
+          <div className={styles.kioskGrid}>
+            <div className={styles.kioskVideoWrap}>
+              <video
+                className={styles.kioskVideo}
+                controls
+                playsInline
+                preload="metadata"
+                poster="/images/medipay-kiosk-poster.jpg"
+              >
+                <source src="/videos/medipay-kiosk-demo.mp4" type="video/mp4" />
+              </video>
+            </div>
+            <div className={styles.kioskMeta}>
+              <div className={styles.kioskSteps}>
+                <span>ESP32 + Mic/Loa 5V</span>
+                <span>→</span>
+                <span>AWS Voice Gateway (STT/TTS)</span>
+                <span>→</span>
+                <span>POST /api/v1/developer/chat</span>
+              </div>
+              <ul className={styles.citationsList}>
+                <li>
+                  <strong>Độc lập không cần PC:</strong> Chạy trực tiếp bằng nguồn 5V / sạc dự phòng
+                  qua Wi-Fi, không can thiệp vào hệ thống HIS hiện hữu.
+                </li>
+                <li>
+                  <strong>Xác thực chuẩn API Key:</strong> Đính kèm header{" "}
+                  <code>Authorization: Bearer sk_live_...</code> và theo dõi quota ngay tại bảng trên.
+                </li>
+                <li>
+                  <strong>Thân thiện người cao tuổi:</strong> Bấm nút, hỏi tiếng Việt tự nhiên và nghe
+                  phản hồi ngắn gọn từ lõi GraphRAG 319 văn bản pháp lý BHYT.
+                </li>
+              </ul>
+              <div>
+                <Link className={styles.secondary} href="/#hardware-kiosk">
+                  Xem giới thiệu trên trang chủ ↗
+                </Link>
+              </div>
+            </div>
+          </div>
+        </section>
       </section>
     </main>
   );
