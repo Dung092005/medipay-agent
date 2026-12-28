@@ -9,6 +9,7 @@ from src.services.retrieval import (
     no_answer_response,
     normalize_identifier,
     policy_response,
+    requires_clause_expansion,
     requires_evidence_verification,
     rerank_legal_candidates,
     retrieval_intent,
@@ -286,3 +287,8 @@ def test_expand_query_variants_chuyen_tuyen_avoids_duplicate_phrase():
     assert "Thủ tục chuyển cơ sở khám bệnh chữa bệnh BHYT gồm những gì?" in variants
     assert "Thủ tục chuyển người bệnh giữa các cơ sở khám bệnh chữa bệnh BHYT gồm những gì?" in variants
     assert all("chữa bệnh khám chữa bệnh" not in v.casefold() for v in variants)
+
+
+def test_requires_clause_expansion_matches_procedural_queries():
+    assert requires_clause_expansion("Thủ tục chuyển tuyến khám chữa bệnh BHYT gồm những gì?") is True
+    assert requires_clause_expansion("Hồ sơ đăng ký KCB BHYT ban đầu") is True

@@ -65,7 +65,7 @@ class ChatProviderError(RuntimeError):
 # Bump whenever ranking/selection semantics change.  This is part of each
 # in-process cache namespace, so an answer produced before the domain/scope
 # policy cannot be replayed after a rolling deployment.
-_RETRIEVAL_POLICY_VERSION = "hybrid-v15-prefilter-legacy-fast-flash"
+_RETRIEVAL_POLICY_VERSION = "hybrid-v16-interleaved-variants-deep-semantic"
 logger = logging.getLogger(__name__)
 _ProviderResult = TypeVar("_ProviderResult")
 
@@ -647,16 +647,27 @@ class GraphRagRuntime:
                 query_variants = expand_query_variants(query)
                 async with session_scope() as lexical_session:
                     repo = GraphRepository(lexical_session)
-                    all_hits: list[RetrievalResult] = []
-                    seen_chunks: set[str] = set()
+                    per_variant: list[list[RetrievalResult]] = []
                     for q in query_variants:
                         hits = await repo.search_lexical(
                             q, dataset_id=dataset_id, document_ids=document_ids, limit=limit
                         )
-                        for hit in hits:
+                        per_variant.append(list(hits))
+                    all_hits: list[RetrievalResult] = []
+                    seen_chunks: set[str] = set()
+                    max_len = max((len(bucket) for bucket in per_variant), default=0)
+                    for idx in range(max_len):
+                        for bucket in per_variant:
+                            if idx >= len(bucket):
+                                continue
+                            hit = bucket[idx]
                             if hit.chunk_id not in seen_chunks:
                                 seen_chunks.add(hit.chunk_id)
                                 all_hits.append(hit)
+                                if len(all_hits) >= limit:
+                                    break
+                        if len(all_hits) >= limit:
+                            break
                     result = all_hits[:limit]
                     if lex_span is not None:
                         lex_span.update(
@@ -786,24 +797,41 @@ class GraphRagRuntime:
                 # is a query-derived candidate stage (not an answer mapping):
                 # title hits, lexical document hits and ANN hits still have to
                 # produce a grounded passage and pass the shared reranker.
-                document_recall_ids = (
-                    await repository.search_lexical_document_ids(
-                        query,
-                        dataset_id=dataset_id,
-                        # Keep the same bounded candidate budget as the
-                        # corpus-wide first stage.  A document-level recall
-                        # pass exists precisely to rescue a short operative
-                        # clause that ranked below broad explanatory text;
-                        # truncating it halfway through would silently lose
-                        # the current governing law for a rewritten query.
-                        limit=settings.retrieval_candidate_k,
-                    )
-                    if (
-                        document_recall_enabled
-                        and hasattr(repository, "search_lexical_document_ids")
-                    )
-                    else []
-                )
+                if document_recall_enabled and hasattr(repository, "search_lexical_document_ids"):
+                    recall_buckets: list[list[str]] = []
+                    for q_variant in expand_query_variants(query)[:3]:
+                        recall_buckets.append(
+                            list(
+                                await repository.search_lexical_document_ids(
+                                    q_variant,
+                                    dataset_id=dataset_id,
+                                    # Keep the same bounded candidate budget as the
+                                    # corpus-wide first stage.  A document-level recall
+                                    # pass exists precisely to rescue a short operative
+                                    # clause that ranked below broad explanatory text;
+                                    # truncating it halfway through would silently lose
+                                    # the current governing law for a rewritten query.
+                                    limit=settings.retrieval_candidate_k,
+                                )
+                            )
+                        )
+                    document_recall_ids = []
+                    seen_recall_docs: set[str] = set()
+                    max_recall_len = max((len(bucket) for bucket in recall_buckets), default=0)
+                    for idx in range(max_recall_len):
+                        for bucket in recall_buckets:
+                            if idx >= len(bucket):
+                                continue
+                            doc_id = bucket[idx]
+                            if doc_id not in seen_recall_docs:
+                                seen_recall_docs.add(doc_id)
+                                document_recall_ids.append(doc_id)
+                                if len(document_recall_ids) >= settings.retrieval_candidate_k:
+                                    break
+                        if len(document_recall_ids) >= settings.retrieval_candidate_k:
+                            break
+                else:
+                    document_recall_ids = []
                 if current_title_query and hasattr(repository, "search_lexical_document_ids"):
                     current_recall_ids = await repository.search_lexical_document_ids(
                         current_title_query,
@@ -877,7 +905,7 @@ class GraphRagRuntime:
                 ) as span:
                     embed_variants = expand_query_variants(query)
                     embed_input = (
-                        f"{query} ({embed_variants[1]})"
+                        " | ".join(embed_variants[1:3])
                         if len(embed_variants) > 1
                         else query
                     )
@@ -899,7 +927,11 @@ class GraphRagRuntime:
                                 query_text=query,
                                 dataset_id=dataset_id,
                                 document_ids=search_document_ids,
-                                limit=settings.retrieval_candidate_k,
+                                limit=(
+                                    min(64, max(settings.retrieval_candidate_k * 2, 40))
+                                    if not search_document_ids
+                                    else settings.retrieval_candidate_k
+                                ),
                                 score_threshold=settings.semantic_similarity_threshold,
                             )
                         )
@@ -1101,21 +1133,46 @@ class GraphRagRuntime:
                     # corpus. Reuse the GIN-backed canonical passage query
                     # here; it is materially cheaper than a LIKE scan over
                     # every chunk and still returns the exact operative text.
-                    lexical_document_rows = await hydration_repository.search_lexical(
-                        query,
-                        dataset_id=dataset_id,
-                        document_ids=document_candidate_ids,
-                        # The query is already document-bounded. Fetch a
-                        # wider lexical head, then retain one best passage
-                        # per candidate document so a verbose source cannot
-                        # crowd out a short operative clause.
-                        limit=min(200, settings.retrieval_candidate_k * 4),
-                    )
+                    doc_lex_limit = min(200, settings.retrieval_candidate_k * 4)
+                    doc_lex_buckets: list[list[RetrievalResult]] = []
+                    for q_variant in expand_query_variants(query)[:3]:
+                        doc_lex_buckets.append(
+                            list(
+                                await hydration_repository.search_lexical(
+                                    q_variant,
+                                    dataset_id=dataset_id,
+                                    document_ids=document_candidate_ids,
+                                    # The query is already document-bounded. Fetch a
+                                    # wider lexical head, then retain one best passage
+                                    # per candidate document so a verbose source cannot
+                                    # crowd out a short operative clause.
+                                    limit=doc_lex_limit,
+                                )
+                            )
+                        )
+                    lexical_document_rows: list[RetrievalResult] = []
+                    seen_doc_lex: set[str] = set()
+                    max_doc_lex_len = max((len(bucket) for bucket in doc_lex_buckets), default=0)
+                    for idx in range(max_doc_lex_len):
+                        for bucket in doc_lex_buckets:
+                            if idx >= len(bucket):
+                                continue
+                            row = bucket[idx]
+                            if row.chunk_id not in seen_doc_lex:
+                                seen_doc_lex.add(row.chunk_id)
+                                lexical_document_rows.append(row)
                     exact_document_ids_set = set(exact_document_ids)
                     doc_counts: dict[str, int] = {}
                     document_recall_operatives = []
                     for item in lexical_document_rows:
-                        limit_for_doc = 4 if item.document_id in exact_document_ids_set else 1
+                        doc_type = str(
+                            ranking_metadata.get(item.document_id, {}).get("document_type", "")
+                        ).casefold()
+                        limit_for_doc = (
+                            4
+                            if item.document_id in exact_document_ids_set
+                            else (2 if doc_type in {"luật", "nghị định", "văn bản hợp nhất"} else 1)
+                        )
                         if doc_counts.get(item.document_id, 0) >= limit_for_doc:
                             continue
                         doc_counts[item.document_id] = doc_counts.get(item.document_id, 0) + 1

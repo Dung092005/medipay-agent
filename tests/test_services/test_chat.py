@@ -523,3 +523,68 @@ def test_chat_vertex_gemini_minimal_thinking_config():
 
     lite = ChatVertexGemini(model="gemini-3.1-flash-lite")
     assert "thinking_config" not in lite._build_generate_config()
+
+
+@pytest.mark.asyncio
+async def test_interleaved_lexical_variants_preserve_expanded_statutory_hits():
+    @asynccontextmanager
+    async def fake_session_scope():
+        yield object()
+
+    async def fake_search_lexical(q, *, dataset_id, document_ids=None, limit=10):
+        if "chuyển cơ sở" in q:
+            return [
+                RetrievalResult(
+                    chunk_id="statute-27",
+                    document_id="172923",
+                    dataset_id=dataset_id,
+                    title="Luật số 51/2024/QH15",
+                    document_number="Luật số 51/2024/QH15",
+                    document_type="Luật",
+                    issued_date="2024-11-27",
+                    section_title="Điều 27. Chuyển người bệnh giữa các cơ sở khám bệnh, chữa bệnh BHYT",
+                    content="Việc chuyển người bệnh giữa các cơ sở khám bệnh, chữa bệnh được thực hiện theo yêu cầu chuyên môn.",
+                    score=1.0,
+                    channels=["lexical"],
+                )
+            ]
+        return [
+            RetrievalResult(
+                chunk_id=f"raw-{i}",
+                document_id=f"doc-raw-{i}",
+                dataset_id=dataset_id,
+                title=f"Luật mẫu {i}",
+                document_number=f"{i}/2024/QH15",
+                document_type="Luật",
+                issued_date="2024-01-01",
+                content=f"Nội dung chuyển tuyến số {i}.",
+                score=1.0 - i * 0.01,
+                channels=["lexical"],
+            )
+            for i in range(limit)
+        ]
+
+    repository = SimpleNamespace(
+        current_dataset_release=AsyncMock(return_value=("dataset-1", 1)),
+        find_documents=AsyncMock(return_value=[]),
+        resolve_legal_units=AsyncMock(return_value=[]),
+        expand_sibling_legal_units=AsyncMock(return_value=[]),
+        search_lexical=AsyncMock(side_effect=fake_search_lexical),
+        hydrate_chunks=AsyncMock(return_value=[]),
+        document_ranking_metadata=AsyncMock(return_value={}),
+    )
+    runtime = GraphRagRuntime()
+    runtime._embeddings = SimpleNamespace(embed_query=AsyncMock(return_value=[0.1] * 1536))
+    runtime._vector_store = SimpleNamespace(search=AsyncMock(return_value=[]))
+    runtime._graph_store = SimpleNamespace(expand=AsyncMock(return_value=[]))
+
+    with (
+        patch("src.services.chat.session_scope", fake_session_scope),
+        patch("src.services.chat.GraphRepository", return_value=repository),
+    ):
+        bundle = await runtime.retrieve_bundle("Thủ tục chuyển tuyến khám chữa bệnh BHYT gồm những gì?")
+
+    chunk_ids = [item.chunk_id for item in bundle.evidence]
+    assert "statute-27" in chunk_ids
+    embed_called_with = runtime._embeddings.embed_query.await_args.args[0]
+    assert "chuyển cơ sở khám bệnh chữa bệnh" in embed_called_with
