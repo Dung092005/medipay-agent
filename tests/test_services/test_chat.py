@@ -439,3 +439,74 @@ async def test_embedding_failure_with_neo4j_neighbors_falls_back_to_lexical():
     assert bundle.evidence
     assert bundle.relations == [relation]
     runtime._vector_store.search.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_exact_document_semantic_hits_survive_unrelated_lexical_noise():
+    @asynccontextmanager
+    async def fake_session_scope():
+        yield object()
+
+    doc = DocumentCandidate(
+        document_id="185524",
+        title="Nghị quyết số 818/2025/NQ-HĐND tỉnh Hưng Yên",
+        so_ky_hieu="818/2025/NQ-HĐND",
+        ngay_co_hieu_luc="01/01/2026",
+        legal_status="Còn hiệu lực",
+        legal_status_verified=False,
+        answer_ready=True,
+    )
+    exact_chunk = RetrievalResult(
+        chunk_id="chunk-818",
+        document_id="185524",
+        dataset_id="dataset-1",
+        title="Nghị quyết số 818/2025/NQ-HĐND tỉnh Hưng Yên",
+        document_number="818/2025/NQ-HĐND",
+        section_title="Điều 6. Hiệu lực thi hành",
+        content="Nghị quyết này có hiệu lực từ ngày 01 tháng 01 năm 2026 đến hết ngày 31 tháng 12 năm 2026.",
+        text_sha256=sha256(b"818").hexdigest(),
+        input_sha256=sha256(b"818-in").hexdigest(),
+        channels=["semantic"],
+    )
+    noisy_chunk = RetrievalResult(
+        chunk_id="chunk-noise",
+        document_id="144205",
+        dataset_id="dataset-1",
+        title="Thông tư 13/2020/TT-BYT",
+        document_number="13/2020/TT-BYT",
+        section_title="Điều 3. Điều khoản chuyển tiếp",
+        content="Điều khoản chuyển tiếp chi phí khám bệnh chữa bệnh BHYT có hiệu lực hiện hành.",
+        score=5.0,
+        channels=["lexical"],
+    )
+
+    async def fake_search(_vector, **kwargs):
+        if kwargs.get("document_ids") == ["185524"]:
+            return [VectorHit("chunk-818", "185524", "", 0.46, sha256(b"818-in").hexdigest())]
+        return []
+
+    repository = SimpleNamespace(
+        current_dataset_release=AsyncMock(return_value=("dataset-1", 1)),
+        find_documents=AsyncMock(return_value=[doc]),
+        resolve_legal_units=AsyncMock(return_value=[]),
+        expand_sibling_legal_units=AsyncMock(return_value=[]),
+        search_lexical=AsyncMock(return_value=[noisy_chunk]),
+        hydrate_chunks=AsyncMock(return_value=[exact_chunk]),
+        document_ranking_metadata=AsyncMock(return_value={}),
+    )
+    runtime = GraphRagRuntime()
+    runtime._embeddings = SimpleNamespace(embed_query=AsyncMock(return_value=[0.1] * 1536))
+    runtime._vector_store = SimpleNamespace(search=AsyncMock(side_effect=fake_search))
+    runtime._graph_store = SimpleNamespace(expand=AsyncMock(return_value=[]))
+
+    with (
+        patch("src.services.chat.session_scope", fake_session_scope),
+        patch("src.services.chat.GraphRepository", return_value=repository),
+    ):
+        bundle = await runtime.retrieve_bundle(
+            "Tóm tắt điểm chính và hiệu lực hiện hành của 818/2025/NQ-HĐND."
+        )
+
+    assert bundle.evidence
+    assert bundle.evidence[0].document_id == "185524"
+    assert bundle.evidence[0].chunk_id == "chunk-818"

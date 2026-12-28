@@ -703,27 +703,23 @@ def weighted_rrf(
     if max_per_document <= 0:
         return []
     weights = {
-        "exact": 2.0,
-        "lexical": 1.15,
-        "semantic": 1.0,
-        "semantic_focus": 1.35,
-        "semantic_scope": 1.6,
-        "legal_reference": 1.5,
+        "exact": 2.2,
+        "lexical": 1.35,
+        "semantic": 1.30,
+        "semantic_focus": 1.55,
+        "semantic_scope": 1.65,
+        "legal_reference": 1.55,
         "document_operatives": 1.45,
         "title_document_operatives": 1.55,
         # Candidate documents are recalled independently from the passage
-        # ANN/BM25 lists. Their passages have already passed a minimum
-        # query-derived term match and the shared legal reranker, so this
-        # channel can rescue a concise operative clause without making a
-        # document title itself evidence.
-        # A document-bounded exact passage is stronger evidence than a
-        # corpus-wide semantic hit. Give it enough rank weight to survive
-        # fusion when the clause appears only in the lexical view.
-        "document_recall_operatives": 5.0,
-        "document_recall_semantic": 1.7,
-        "document_anchor": 3.5,
-        "legal_graph": 0.7,
-        "page_index": 1.35,
+        # ANN/BM25 lists. Keep lexical operative recall balanced with dense
+        # semantic hits so broad OR-matches cannot drown out Qdrant passages
+        # or explicitly requested documents.
+        "document_recall_operatives": 1.65,
+        "document_recall_semantic": 2.40,
+        "document_anchor": 2.20,
+        "legal_graph": 0.90,
+        "page_index": 1.50,
     }
     if channel_weights:
         weights.update(channel_weights)
@@ -932,6 +928,15 @@ def expand_query_variants(query: str) -> list[str]:
     lowered = query.casefold()
     if "trái tuyến" in lowered or "ngoại tuyến" in lowered:
         variants.append(re.sub(r"\b(?:trái|ngoại)\s+tuyến\b", "không đúng tuyến", query, flags=re.I))
+    if "giấy chuyển tuyến" in lowered:
+        variants.append(re.sub(r"giấy\s+chuyển\s+tuyến", "phiếu chuyển cơ sở khám bệnh chữa bệnh", query, flags=re.I))
+    if "chuyển tuyến" in lowered:
+        variants.append(re.sub(r"chuyển\s+tuyến", "chuyển cơ sở khám bệnh chữa bệnh", query, flags=re.I))
+        variants.append(re.sub(r"chuyển\s+tuyến", "chuyển người bệnh giữa các cơ sở khám bệnh chữa bệnh", query, flags=re.I))
+    if "thông tuyến" in lowered:
+        variants.append(re.sub(r"thông\s+tuyến", "khám bệnh chữa bệnh không phân biệt địa giới hành chính", query, flags=re.I))
+    if "đúng tuyến" in lowered:
+        variants.append(re.sub(r"đúng\s+tuyến", "đúng cơ sở đăng ký khám bệnh chữa bệnh ban đầu", query, flags=re.I))
     if re.search(r"\b(?:người|trẻ)\s+dưới\s+(?:6|sáu)\s+tuổi\b", lowered):
         variants.append(re.sub(r"\b(?:người|trẻ)\s+dưới\s+(?:6|sáu)\s+tuổi\b", "trẻ em dưới 6 tuổi", query, flags=re.I))
     return list(dict.fromkeys(variants))

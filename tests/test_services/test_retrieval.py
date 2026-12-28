@@ -80,6 +80,10 @@ def test_bhyt_query_rewrite_and_noise_filter():
     assert rewrite_user_query("thu tuc kham ngoai tuyen la ntn") == rewritten
     variants = expand_query_variants("khám trái tuyến được hưởng bao nhiêu")
     assert any("không đúng tuyến" in item.casefold() for item in variants)
+    referral_variants = expand_query_variants("Thủ tục chuyển tuyến khám chữa bệnh BHYT gồm những gì?")
+    assert any("chuyển cơ sở khám bệnh chữa bệnh" in item.casefold() for item in referral_variants)
+    paper_variants = expand_query_variants("Giấy chuyển tuyến BHYT có giá trị bao lâu?")
+    assert any("phiếu chuyển cơ sở khám bệnh chữa bệnh" in item.casefold() for item in paper_variants)
 
     noise = RetrievalResult(
         chunk_id="noise",

@@ -65,7 +65,7 @@ class ChatProviderError(RuntimeError):
 # Bump whenever ranking/selection semantics change.  This is part of each
 # in-process cache namespace, so an answer produced before the domain/scope
 # policy cannot be replayed after a rolling deployment.
-_RETRIEVAL_POLICY_VERSION = "hybrid-v13-exact-doc-summary-routing"
+_RETRIEVAL_POLICY_VERSION = "hybrid-v14-balanced-semantic-exact-doc"
 logger = logging.getLogger(__name__)
 _ProviderResult = TypeVar("_ProviderResult")
 
@@ -875,7 +875,13 @@ class GraphRagRuntime:
                     input={"query_length": len(query)},
                     metadata={"model": settings.embedding_model},
                 ) as span:
-                    vector = vector_override if vector_override is not None else await self._embed_query(query)
+                    embed_variants = expand_query_variants(query)
+                    embed_input = (
+                        f"{query} ({embed_variants[1]})"
+                        if len(embed_variants) > 1
+                        else query
+                    )
+                    vector = vector_override if vector_override is not None else await self._embed_query(embed_input)
                     if span is not None and vector:
                         span.update(output={"embedding_dimensions": len(vector)})
             except Exception as exc:
@@ -1497,27 +1503,73 @@ class GraphRagRuntime:
             # evict a decisive clause that appears only in this channel.
             fused_by_chunk = {item.chunk_id: item for item in fused_evidence}
             target_province = detect_jurisdiction(query)
+            _boilerplate_phrases = {
+                "bảo hiểm y tế",
+                "khám bệnh chữa bệnh",
+                "khám chữa bệnh",
+                "bảo hiểm y",
+                "hiểm y tế",
+                "chi phí khám bệnh",
+                "khám bệnh chữa",
+                "bệnh chữa bệnh",
+                "người tham gia bảo",
+                "tham gia bảo hiểm",
+                "chữa bệnh bảo hiểm",
+                "bệnh bảo hiểm y",
+                "văn bản pháp lý",
+                "hiệu lực hiện hành",
+                "điểm chính hiệu",
+                "tóm tắt điểm",
+                "tóm tắt điểm chính",
+            }
             query_phrases = extract_query_phrases(query, limit=16)
             anchor_phrases = [
-                phrase for phrase in query_phrases if len(phrase.split()) >= 2
+                phrase for phrase in query_phrases
+                if len(phrase.split()) >= 2 and phrase.casefold() not in _boilerplate_phrases
             ]
-            operative_anchors = [
-                item
-                for item in document_recall_operatives
-                if (
-                    any(
-                        phrase.casefold() in f"{item.section_title} {item.content}".casefold()
-                        for phrase in anchor_phrases
+            exact_document_ids_set = set(exact_document_ids)
+            exact_reserved: list[RetrievalResult] = []
+            if exact_document_ids_set or exact_signatures:
+                exact_pool_map: dict[str, RetrievalResult] = {}
+                for item in (
+                    *document_recall_semantic_results,
+                    *document_recall_operatives,
+                    *semantic_results,
+                    *lexical_results,
+                    *page_results,
+                ):
+                    if (
+                        item.document_id in exact_document_ids_set
+                        or matches_document_signatures(item.document_number, exact_signatures)
+                    ):
+                        existing = exact_pool_map.get(item.chunk_id)
+                        if existing is None or float(item.score) > float(existing.score):
+                            exact_pool_map[item.chunk_id] = item
+                if exact_pool_map:
+                    exact_reserved = rerank_legal_candidates(query, list(exact_pool_map.values()))[
+                        : min(6, settings.max_llm_evidence)
+                    ]
+            operative_anchors = (
+                [
+                    item
+                    for item in document_recall_operatives
+                    if (
+                        any(
+                            phrase.casefold() in f"{item.section_title} {item.content}".casefold()
+                            for phrase in anchor_phrases
+                        )
+                        or (
+                            bool(re.search(r"\d+%|mức hưởng|thanh toán", item.content.casefold()))
+                            and sum(
+                                term in f"{item.section_title} {item.content}".casefold()
+                                for term in extract_query_terms(query, limit=16)
+                            ) >= 2
+                        )
                     )
-                    or (
-                        bool(re.search(r"\d+%|mức hưởng|thanh toán", item.content.casefold()))
-                        and sum(
-                            term in f"{item.section_title} {item.content}".casefold()
-                            for term in extract_query_terms(query, limit=16)
-                        ) >= 2
-                    )
-                )
-            ]
+                ]
+                if anchor_phrases
+                else []
+            )
             if exact_signatures:
                 exact_anchors = [
                     item
@@ -1786,13 +1838,17 @@ class GraphRagRuntime:
                 operative_anchors = [forced_phrase_anchors[0]] + [
                     item for item in operative_anchors if item.chunk_id != forced_phrase_anchors[0].chunk_id
                 ]
-            for item in operative_anchors[:2]:
-                # Preserve the exact phrase signal through the final
-                # source-aware reranker; this is still query-derived and
-                # comes from a canonical passage, never from a mapping.
-                item.score += 10.0
-            for item in [*operative_anchors[:2], *document_recall_operatives[:1]]:
-                fused_by_chunk.setdefault(item.chunk_id, item)
+            if not exact_reserved and operative_anchors:
+                for item in operative_anchors[:2]:
+                    # Preserve the exact phrase signal through the final
+                    # source-aware reranker; this is still query-derived and
+                    # comes from a canonical passage, never from a mapping.
+                    item.score += 10.0
+                for item in [*operative_anchors[:2], *document_recall_operatives[:1]]:
+                    fused_by_chunk.setdefault(item.chunk_id, item)
+            elif exact_reserved:
+                for item in exact_reserved:
+                    fused_by_chunk.setdefault(item.chunk_id, item)
             # If a newer primary law was recalled by the bounded operative
             # branch, keep its best passage in the final context and do not
             # let an older amendment win solely because it repeats colloquial
@@ -1852,11 +1908,18 @@ class GraphRagRuntime:
             # dense/BM25 matches that merely co-occur across channels.
             fused_evidence = rerank_legal_candidates(query, fused_evidence)
             fused_evidence = exclude_unverified_legacy_subordinate_sources(query, fused_evidence)
-            if operative_anchors:
+            if exact_reserved:
+                reserved_ids = {item.chunk_id for item in exact_reserved}
+                fused_evidence = (
+                    exact_reserved
+                    + [item for item in fused_evidence if item.chunk_id not in reserved_ids]
+                )[: settings.max_llm_evidence]
+            elif operative_anchors and anchor_phrases:
                 anchor_ids = {item.chunk_id for item in operative_anchors[:2]}
-                fused_evidence = operative_anchors[:2] + [
-                    item for item in fused_evidence if item.chunk_id not in anchor_ids
-                ]
+                fused_evidence = (
+                    operative_anchors[:2]
+                    + [item for item in fused_evidence if item.chunk_id not in anchor_ids]
+                )[: settings.max_llm_evidence]
             return RetrievalBundle(
                 evidence=_verified_evidence(fused_evidence),
                 relations=graph_results,

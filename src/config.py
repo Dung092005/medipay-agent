@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     allow_guest_access: bool = False
 
     llm_provider: str = "google"
-    model_name: str = "gemini-3.1-flash-lite"
+    model_name: str = "gemini-3-flash-preview"
     openai_api_key: str = ""
     # OpenAI-compatible base URL (OpenRouter local default; leave empty for OpenAI).
     openai_base_url: str = "https://openrouter.ai/api/v1"

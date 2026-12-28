@@ -30,7 +30,7 @@ class ChatVertexGemini(BaseChatModel):
 
     project: str = "project-3b0c96e7-a43e-4f65-8bd"
     location: str = "global"
-    model: str = "gemini-3.1-flash-lite"
+    model: str = "gemini-3-flash-preview"
     temperature: float = 0.2
     max_output_tokens: Optional[int] = None
     timeout: float = 45.0
