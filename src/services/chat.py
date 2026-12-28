@@ -65,7 +65,7 @@ class ChatProviderError(RuntimeError):
 # Bump whenever ranking/selection semantics change.  This is part of each
 # in-process cache namespace, so an answer produced before the domain/scope
 # policy cannot be replayed after a rolling deployment.
-_RETRIEVAL_POLICY_VERSION = "hybrid-v14-balanced-semantic-exact-doc"
+_RETRIEVAL_POLICY_VERSION = "hybrid-v15-prefilter-legacy-fast-flash"
 logger = logging.getLogger(__name__)
 _ProviderResult = TypeVar("_ProviderResult")
 
@@ -1483,6 +1483,11 @@ class GraphRagRuntime:
                         type(exc).__name__,
                     )
 
+            channels = {
+                name: exclude_unverified_legacy_subordinate_sources(query, hits)
+                for name, hits in channels.items()
+            }
+            channels = {name: hits for name, hits in channels.items() if hits}
             channels = route_retrieval_channels(query, channels)
             fused_evidence = weighted_rrf(
                 channels,
@@ -1549,6 +1554,9 @@ class GraphRagRuntime:
                     exact_reserved = rerank_legal_candidates(query, list(exact_pool_map.values()))[
                         : min(6, settings.max_llm_evidence)
                     ]
+            document_recall_operatives = exclude_unverified_legacy_subordinate_sources(
+                query, document_recall_operatives
+            )
             operative_anchors = (
                 [
                     item

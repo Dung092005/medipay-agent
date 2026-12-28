@@ -2,6 +2,7 @@ from src.models.graph import RetrievalResult
 from src.services.retrieval import (
     decompose_query,
     detect_jurisdiction,
+    expand_query_variants,
     extract_document_numbers,
     is_metadata_question,
     is_simple_status_metadata_question,
@@ -278,3 +279,10 @@ def test_route_retrieval_channels_matches_province_in_title_when_field_empty():
     )
     routed = route_retrieval_channels("Hỗ trợ BHYT tại Hà Nội", {"semantic": [central, hanoi]})
     assert [item.chunk_id for item in routed["semantic"]] == ["hn", "tw"]
+
+
+def test_expand_query_variants_chuyen_tuyen_avoids_duplicate_phrase():
+    variants = expand_query_variants("Thủ tục chuyển tuyến khám chữa bệnh BHYT gồm những gì?")
+    assert "Thủ tục chuyển cơ sở khám bệnh chữa bệnh BHYT gồm những gì?" in variants
+    assert "Thủ tục chuyển người bệnh giữa các cơ sở khám bệnh chữa bệnh BHYT gồm những gì?" in variants
+    assert all("chữa bệnh khám chữa bệnh" not in v.casefold() for v in variants)

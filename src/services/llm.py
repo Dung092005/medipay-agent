@@ -110,6 +110,19 @@ class ChatVertexGemini(BaseChatModel):
                 prompt_parts.append(str(m))
         return "\n\n".join(prompt_parts)
 
+    def _build_generate_config(self, stop: Optional[List[str]] = None) -> dict[str, Any]:
+        config: dict[str, Any] = {"temperature": self.temperature}
+        if self.max_output_tokens:
+            config["max_output_tokens"] = self.max_output_tokens
+        if stop:
+            config["stop_sequences"] = stop
+        model_lower = (self.model or "").lower()
+        if model_lower.startswith("gemini-3") and "lite" not in model_lower:
+            config["thinking_config"] = {"thinking_level": "minimal"}
+        elif model_lower.startswith("gemini-2.5-flash"):
+            config["thinking_config"] = {"thinking_budget": 0}
+        return config
+
     def _generate(
         self,
         messages: List[BaseMessage],
@@ -120,11 +133,7 @@ class ChatVertexGemini(BaseChatModel):
         try:
             client = self._get_client()
             full_prompt = self._format_prompt(messages)
-            config: dict[str, Any] = {"temperature": self.temperature}
-            if self.max_output_tokens:
-                config["max_output_tokens"] = self.max_output_tokens
-            if stop:
-                config["stop_sequences"] = stop
+            config = self._build_generate_config(stop=stop)
 
             res = client.models.generate_content(
                 model=self.model,
@@ -150,11 +159,7 @@ class ChatVertexGemini(BaseChatModel):
         try:
             client = self._get_client()
             full_prompt = self._format_prompt(messages)
-            config: dict[str, Any] = {"temperature": self.temperature}
-            if self.max_output_tokens:
-                config["max_output_tokens"] = self.max_output_tokens
-            if stop:
-                config["stop_sequences"] = stop
+            config = self._build_generate_config(stop=stop)
 
             res = await client.aio.models.generate_content(
                 model=self.model,

@@ -510,3 +510,16 @@ async def test_exact_document_semantic_hits_survive_unrelated_lexical_noise():
     assert bundle.evidence
     assert bundle.evidence[0].document_id == "185524"
     assert bundle.evidence[0].chunk_id == "chunk-818"
+
+
+def test_chat_vertex_gemini_minimal_thinking_config():
+    from src.services.llm import ChatVertexGemini
+
+    flash3 = ChatVertexGemini(model="gemini-3-flash-preview")
+    assert flash3._build_generate_config()["thinking_config"] == {"thinking_level": "minimal"}
+
+    flash25 = ChatVertexGemini(model="gemini-2.5-flash")
+    assert flash25._build_generate_config()["thinking_config"] == {"thinking_budget": 0}
+
+    lite = ChatVertexGemini(model="gemini-3.1-flash-lite")
+    assert "thinking_config" not in lite._build_generate_config()

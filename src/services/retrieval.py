@@ -931,8 +931,11 @@ def expand_query_variants(query: str) -> list[str]:
     if "giấy chuyển tuyến" in lowered:
         variants.append(re.sub(r"giấy\s+chuyển\s+tuyến", "phiếu chuyển cơ sở khám bệnh chữa bệnh", query, flags=re.I))
     if "chuyển tuyến" in lowered:
-        variants.append(re.sub(r"chuyển\s+tuyến", "chuyển cơ sở khám bệnh chữa bệnh", query, flags=re.I))
-        variants.append(re.sub(r"chuyển\s+tuyến", "chuyển người bệnh giữa các cơ sở khám bệnh chữa bệnh", query, flags=re.I))
+        chuyen_tuyen_pattern = r"chuyển\s+tuyến(?:\s+khám(?:\s+bệnh)?,?\s*chữa\s+bệnh)?"
+        variants.append(re.sub(chuyen_tuyen_pattern, "chuyển cơ sở khám bệnh chữa bệnh", query, flags=re.I))
+        variants.append(
+            re.sub(chuyen_tuyen_pattern, "chuyển người bệnh giữa các cơ sở khám bệnh chữa bệnh", query, flags=re.I)
+        )
     if "thông tuyến" in lowered:
         variants.append(re.sub(r"thông\s+tuyến", "khám bệnh chữa bệnh không phân biệt địa giới hành chính", query, flags=re.I))
     if "đúng tuyến" in lowered:
