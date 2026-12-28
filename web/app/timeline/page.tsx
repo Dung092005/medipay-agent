@@ -318,6 +318,9 @@ export default function TimelinePage() {
           <Link className="tl-rail-item" href="/developers" aria-label="Lấy API Key" title="Lấy API Key">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="15" r="4" /><path d="m11 12 9-9m-3 3 3 3m-6 0 3 3" /></svg>
           </Link>
+          <Link className="tl-rail-item" href="/feedback" aria-label="Hỏi đáp & góp ý" title="Hỏi đáp & góp ý">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /><path d="M9 10h6M12 7v6" /></svg>
+          </Link>
           {user?.role === "admin" ? (
             <Link className="tl-rail-item" href="/admin/review" aria-label="Cổng quản trị" title="Cổng quản trị">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2 20 5v6c0 5-3.4 9-8 11-4.6-2-8-6-8-11V5z" /><path d="m9 12 2 2 4-5" /></svg>

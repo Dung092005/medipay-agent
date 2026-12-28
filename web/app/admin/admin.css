@@ -1369,3 +1369,127 @@
   .admin-login-google,
   .admin-loading-mark { transition: none; animation: none; }
 }
+
+/* ── Anonymous User Feedback (/admin/feedback) ───────── */
+.admin-portal .admin-feedback-layout {
+  height: calc(100dvh - 112px);
+  min-height: 540px;
+}
+
+.admin-portal .admin-feedback-layout .admin-review-queue {
+  min-height: 0;
+}
+
+.admin-portal .admin-feedback-layout .admin-review-list {
+  max-height: none;
+  min-height: 0;
+}
+
+.admin-portal .admin-feedback-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 20px 24px 16px;
+  background: var(--admin-surface);
+}
+
+.admin-portal .admin-feedback-detail .admin-detail-header {
+  flex: 0 0 auto;
+  padding-bottom: 14px;
+}
+
+.admin-portal .admin-feedback-detail .admin-detail-title-row h1 {
+  font-size: clamp(17px, 1.5vw, 21px);
+  overflow-wrap: anywhere;
+}
+
+.admin-portal .admin-feedback-conflict {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 13px 16px;
+  border: 1px solid #ecd2a4;
+  border-radius: 12px;
+  background: var(--admin-amber-pale);
+}
+
+.admin-portal .admin-feedback-conflict strong {
+  display: block;
+  color: #8c5918;
+  font-size: 13px;
+}
+
+.admin-portal .admin-feedback-conflict p {
+  margin: 4px 0 0;
+  color: #704914;
+  font-size: 12.5px;
+}
+
+.admin-portal .admin-feedback-reply {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 10px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--admin-line);
+}
+
+.admin-portal .admin-feedback-reply-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.admin-portal .admin-feedback-reply-head label {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.admin-portal .admin-feedback-reply-head span {
+  color: var(--admin-subtle);
+  font-size: 12px;
+}
+
+.admin-portal .admin-feedback-reply textarea {
+  width: 100%;
+  min-height: 52px;
+  max-height: 140px;
+  padding: 10px 13px;
+  border: 1px solid var(--admin-line-strong);
+  border-radius: 12px;
+  color: var(--admin-ink);
+  background: var(--admin-surface);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.48;
+  resize: vertical;
+}
+
+.admin-portal .admin-feedback-reply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+@media (max-width: 720px) {
+  .admin-portal .admin-feedback-layout {
+    height: auto;
+    min-height: 0;
+  }
+
+  .admin-portal .admin-feedback-layout .admin-review-list {
+    max-height: 220px;
+  }
+
+  .admin-portal .admin-feedback-detail {
+    height: min(74dvh, 660px);
+    padding: 14px;
+  }
+}

@@ -66,7 +66,7 @@ function toReviewDetail(item: ReviewQueueItem): ReviewDetail {
 }
 
 export function ReviewProvider({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth();
+  const { user, authBypass } = useAuth();
   const pathname = usePathname();
   const [reviews, setReviews] = useState<ReviewDetail[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -75,16 +75,18 @@ export function ReviewProvider({ children }: { children: React.ReactNode }) {
   const [notice, setNotice] = useState("");
 
   const refreshReviews = useCallback(async () => {
-    if (user?.role !== "admin") return;
+    if (user?.role !== "admin" || authBypass) return;
     try {
       const items = await fetchAdminReviews("all", "all");
       const mapped = items.map(toReviewDetail);
       setReviews(mapped);
       setSelectedId((prev) => (prev && mapped.some((item) => item.id === prev) ? prev : mapped[0]?.id ?? ""));
     } catch (error: unknown) {
-      setNotice(error instanceof Error ? error.message : "Không thể tải hàng đợi kiểm duyệt");
+      if (pathname === "/admin/review") {
+        setNotice(error instanceof Error ? error.message : "Không thể tải hàng đợi kiểm duyệt");
+      }
     }
-  }, [user?.role]);
+  }, [user?.role, authBypass, pathname]);
 
   useEffect(() => {
     if (user?.role !== "admin") return;

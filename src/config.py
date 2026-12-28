@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     app_port: int = Field(default=8000, ge=1, le=65535)
     app_host: str = "0.0.0.0"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    cors_origins: str = "http://localhost:3000"
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     max_request_body_bytes: int = Field(default=131_072, ge=1_024, le=4_194_304)
     rate_limit_requests: int = Field(default=60, ge=1, le=10_000)
     rate_limit_window_seconds: int = Field(default=60, ge=1, le=86_400)
@@ -118,6 +118,11 @@ class Settings(BaseSettings):
     developer_daily_limit: int = Field(default=100, ge=1, le=100_000)
     developer_global_daily_limit: int = Field(default=500, ge=0, le=1_000_000)
 
+    # Anonymous user feedback
+    feedback_hmac_secret: str = ""
+    feedback_max_upload_bytes: int = Field(default=20_971_520, ge=1_048_576, le=33_554_432)
+    feedback_local_dev_mode: bool = False
+
     # VBPL auto-update discovery, session cache, and scheduled ingest
     vbpl_discovery_ttl_seconds: int = Field(default=604_800, ge=60, le=2_592_000)
     vbpl_session_ttl_seconds: int = Field(default=43_200, ge=300, le=604_800)
@@ -151,6 +156,10 @@ class Settings(BaseSettings):
         return (self.redis_url or self.rate_limit_redis_url).strip()
 
     @property
+    def feedback_dev_bypass_active(self) -> bool:
+        return self.app_env == "development" and self.feedback_local_dev_mode
+
+    @property
     def langfuse_configured(self) -> bool:
         return bool(
             self.langfuse_public_key
@@ -167,6 +176,8 @@ class Settings(BaseSettings):
         if self.app_env != "production":
             return
         missing: list[str] = []
+        if self.feedback_local_dev_mode:
+            missing.append("FEEDBACK_LOCAL_DEV_MODE must be false in production")
         required_values = {
             "RUNTIME_DATABASE_URL/DATABASE_URL": self.effective_database_url,
             "QDRANT_URL": self.qdrant_url,
