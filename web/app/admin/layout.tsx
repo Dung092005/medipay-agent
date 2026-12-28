@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { AdminAuthProvider } from "../../components/admin/auth-context";
 import { AdminRouteFrame } from "../../components/admin/admin-route-frame";
+import { FeedbackProvider } from "../../components/admin/feedback-context";
 import { ReviewProvider } from "../../components/admin/review-context";
 import "./admin.css";
 
@@ -11,5 +12,13 @@ export const metadata: Metadata = {
 };
 
 export default function AdminLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <AdminAuthProvider><ReviewProvider><AdminRouteFrame>{children}</AdminRouteFrame></ReviewProvider></AdminAuthProvider>;
+  return (
+    <AdminAuthProvider>
+      <ReviewProvider>
+        <FeedbackProvider>
+          <AdminRouteFrame>{children}</AdminRouteFrame>
+        </FeedbackProvider>
+      </ReviewProvider>
+    </AdminAuthProvider>
+  );
 }

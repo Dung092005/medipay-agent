@@ -19,7 +19,7 @@ import { useAuth } from "../../lib/auth-context";
 import { AuthRoute } from "../../components/auth-route";
 
 type ChatMessage = { role: "user" | "assistant"; content: string; id: string; citations?: ChatCitation[] };
-type IconName = "arrow" | "book" | "chat" | "check" | "chevron" | "close" | "document" | "help" | "history" | "home" | "key" | "logout" | "menu" | "new" | "review" | "search" | "shield" | "sidebar" | "spark" | "trash" | "user";
+type IconName = "arrow" | "book" | "chat" | "check" | "chevron" | "close" | "document" | "feedback" | "help" | "history" | "home" | "key" | "logout" | "menu" | "new" | "review" | "search" | "shield" | "sidebar" | "spark" | "trash" | "user";
 
 const MAX_CACHED_CONVERSATIONS = 50;
 
@@ -560,6 +560,7 @@ export default function HomePage() {
           <a className="bhyt-rail-item is-active" href="#main-chat" aria-label="Trợ lý tra cứu" title="Trợ lý tra cứu"><Icon name="chat" /></a>
           <Link className="bhyt-rail-item" href="/timeline" aria-label="Dòng thời gian pháp lý" title="Dòng thời gian pháp lý"><Icon name="history" /></Link>
           <Link className="bhyt-rail-item" href="/developers" aria-label="Lấy API Key" title="Lấy API Key"><Icon name="key" /></Link>
+          <Link className="bhyt-rail-item" href="/feedback" aria-label="Hỏi đáp & góp ý" title="Hỏi đáp & góp ý"><Icon name="feedback" /></Link>
           {user?.role === "admin" ? (
             <Link className="bhyt-rail-item" href="/admin/review" aria-label="Cổng quản trị" title="Cổng quản trị"><Icon name="shield" /></Link>
           ) : null}
@@ -670,6 +671,9 @@ export default function HomePage() {
               </Link>
               <Link className="bhyt-sidebar-list-item" href="/developers" title="Tạo và quản lý API Key MediPay">
                 <Icon name="key" /><span>Lấy API Key</span>
+              </Link>
+              <Link className="bhyt-sidebar-list-item" href="/feedback" title="Gửi câu hỏi hoặc góp ý ẩn danh tới quản trị viên">
+                <Icon name="feedback" /><span>Hỏi đáp &amp; góp ý</span>
               </Link>
             </nav>
           </section>
@@ -871,6 +875,7 @@ function Icon({ name }: { name: IconName }) {
     chevron: <path d="m9 18 6-6-6-6"/>,
     close: <><path d="m6 6 12 12"/><path d="M18 6 6 18"/></>,
     document: <><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v5h5M9 12h6M9 16h6"/></>,
+    feedback: <><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M9 10h6M12 7v6"/></>,
     help: <><circle cx="12" cy="12" r="9"/><path d="M9.7 9a2.5 2.5 0 1 1 3.4 2.3c-.8.4-1.1.9-1.1 1.7M12 17h.01"/></>,
     history: <><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></>,
     home: <><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></>,

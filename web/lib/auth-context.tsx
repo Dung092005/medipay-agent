@@ -10,6 +10,7 @@ import { auth, authBypassEnabled, firebaseConfigured, googleProvider } from "./f
 import { getApiUrl } from "./api";
 
 export type UserRole = "admin" | "user";
+export type DevPersona = "user-a" | "user-b" | "admin";
 
 export type AuthUser = {
   uid: string;
@@ -34,6 +35,8 @@ type AuthContextValue = {
   isAdmin: boolean;
   roleSynced: boolean;
   authBypass: boolean;
+  devPersona: DevPersona;
+  setDevPersona: (persona: DevPersona) => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -107,17 +110,52 @@ function readStoredAuthUser(): AuthUser | null {
   return null;
 }
 
-const LOCAL_GUEST: AuthUser = {
-  uid: "dev-anonymous",
-  email: "dev@localhost",
-  displayName: "Khách trải nghiệm",
-  photoURL: null,
-  role: "user",
-  idToken: "",
-};
+const DEV_PERSONA_STORAGE_KEY = "medipay_dev_persona";
+
+function readDevPersona(): DevPersona {
+  if (typeof window === "undefined") return "user-a";
+  try {
+    const raw = localStorage.getItem(DEV_PERSONA_STORAGE_KEY);
+    return raw === "user-b" || raw === "admin" ? raw : "user-a";
+  } catch {
+    return "user-a";
+  }
+}
+
+function buildDevUser(persona: DevPersona): AuthUser {
+  if (persona === "admin") {
+    return {
+      uid: "local-admin",
+      email: "admin@local.dev",
+      displayName: "Quản trị viên (Local)",
+      photoURL: null,
+      role: "admin",
+      idToken: "",
+    };
+  }
+  if (persona === "user-b") {
+    return {
+      uid: "local-user-b",
+      email: "user-b@local.dev",
+      displayName: "Người dùng B (Local)",
+      photoURL: null,
+      role: "user",
+      idToken: "",
+    };
+  }
+  return {
+    uid: "local-user-a",
+    email: "user-a@local.dev",
+    displayName: "Người dùng A (Local)",
+    photoURL: null,
+    role: "user",
+    idToken: "",
+  };
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [devPersona, setDevPersonaState] = useState<DevPersona>("user-a");
   const [loading, setLoading] = useState(true);
   const [roleSynced, setRoleSynced] = useState(false);
   const [serverStatus, setServerStatus] = useState<ServerStatus>("checking");
@@ -136,7 +174,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (authBypassEnabled) {
-      setUser((prev) => prev || LOCAL_GUEST);
+      const initialPersona = readDevPersona();
+      setDevPersonaState(initialPersona);
+      setUser(buildDevUser(initialPersona));
       setRoleSynced(true);
       setLoading(false);
       return;
@@ -178,10 +218,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // 1b. Always sync authoritative role from /api/v1/auth/me once per (uid, token) session
   useEffect(() => {
-    if (authBypassEnabled) {
-      setRoleSynced(true);
-      return;
-    }
+    if (authBypassEnabled) return;
     const uid = user?.uid ?? "";
     const idToken = user?.idToken ?? "";
     if (!uid || !idToken) {
@@ -507,11 +544,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [applyOAuthHash]);
 
   // 3. Google Sign In Handler (Supports same-tab redirect for top-level windows & hardened popup for iframes)
+  const setDevPersona = useCallback((next: DevPersona) => {
+    if (!authBypassEnabled) return;
+    try {
+      localStorage.setItem(DEV_PERSONA_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+    setDevPersonaState(next);
+    setUser(buildDevUser(next));
+    setRoleSynced(true);
+  }, []);
+
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     if (authBypassEnabled) {
-      setUser(LOCAL_GUEST);
+      const persona = readDevPersona();
+      const devUser = buildDevUser(persona);
+      setDevPersonaState(persona);
+      setUser(devUser);
       try {
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(LOCAL_GUEST));
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(devUser));
       } catch {}
       return true;
     }
@@ -769,7 +821,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {}
     }
 
-    setUser(authBypassEnabled ? LOCAL_GUEST : null);
+    setUser(authBypassEnabled ? buildDevUser(readDevPersona()) : null);
     lastSyncedRoleKeyRef.current = "";
     setRoleSynced(authBypassEnabled);
   }, []);
@@ -787,10 +839,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signOut,
       warmupServer,
       isAdmin,
-      roleSynced,
+      roleSynced: authBypassEnabled || roleSynced,
       authBypass: authBypassEnabled,
+      devPersona,
+      setDevPersona,
     }),
-    [user, loading, serverStatus, warmupStep, warmupMessage, signInWithGoogle, signOut, warmupServer, isAdmin, roleSynced]
+    [user, loading, serverStatus, warmupStep, warmupMessage, signInWithGoogle, signOut, warmupServer, isAdmin, roleSynced, devPersona, setDevPersona]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

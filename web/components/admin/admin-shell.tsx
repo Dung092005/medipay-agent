@@ -4,9 +4,11 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useAuth } from "../../lib/auth-context";
+import { DevPersonaSwitcher } from "../dev-persona-switcher";
+import { useAdminFeedback } from "./feedback-context";
 import { useReviewQueue } from "./review-context";
 
-type AdminIconName = "archive" | "chevron" | "graph" | "logout" | "queue" | "settings" | "shield" | "user";
+type AdminIconName = "archive" | "chevron" | "feedback" | "graph" | "logout" | "queue" | "settings" | "shield" | "user";
 
 const unavailableModules: { label: string; description: string; icon: AdminIconName }[] = [
   { label: "Cài đặt hệ thống", description: "Đang phát triển", icon: "settings" },
@@ -17,6 +19,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { user, signOut } = useAuth();
   const { pendingCount, selectedReview } = useReviewQueue();
+  const { pendingCount: feedbackPendingCount } = useAdminFeedback();
 
   function handleLogout() {
     signOut();
@@ -25,6 +28,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
   const isVbpl = pathname.startsWith("/admin/vbpl");
   const isGraph = pathname.startsWith("/admin/graph");
+  const isFeedback = pathname.startsWith("/admin/feedback");
   const recordLabel = selectedReview?.domain === "hospital_fee_ocr"
     ? `Bảng kê #${selectedReview.title.match(/\d+/)?.[0] ?? selectedReview.id}`
     : selectedReview?.sourceName ?? "Bản ghi";
@@ -59,6 +63,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <AdminIcon name="graph" />
             <span><strong>Đồ thị tri thức</strong><small>Neo4j &amp; Tra cứu văn bản</small></span>
           </Link>
+          <Link className={`admin-shell-nav-item${isFeedback ? " is-active" : ""}`} href="/admin/feedback">
+            <AdminIcon name="feedback" />
+            <span><strong>Hỏi đáp &amp; góp ý</strong><small>Trao đổi ẩn danh</small></span>
+            {feedbackPendingCount > 0 ? (
+              <em aria-label={`${feedbackPendingCount} trao đổi chờ trả lời`}>{feedbackPendingCount}</em>
+            ) : null}
+          </Link>
           {unavailableModules.map((module) => (
             <button className="admin-shell-nav-item" key={module.label} type="button" disabled aria-disabled="true" title={`${module.label}: ${module.description}`}>
               <AdminIcon name={module.icon} />
@@ -77,15 +88,20 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       <div className="admin-shell-main">
         <header className="admin-shell-header">
           <nav className="admin-shell-breadcrumb" aria-label="Breadcrumb">
-            <span>Admin</span><AdminIcon name="chevron" /><span>{isGraph ? "Đồ thị tri thức" : isVbpl ? "Kho văn bản nguồn" : "Duyệt tri thức"}</span><AdminIcon name="chevron" /><strong>{isGraph ? "Neo4j GraphRAG" : isVbpl ? "VBPL Auto-Update" : recordLabel}</strong>
+            <span>Admin</span><AdminIcon name="chevron" /><span>{isFeedback ? "Hỏi đáp & góp ý" : isGraph ? "Đồ thị tri thức" : isVbpl ? "Kho văn bản nguồn" : "Duyệt tri thức"}</span><AdminIcon name="chevron" /><strong>{isFeedback ? "Hỗ trợ người dùng ẩn danh" : isGraph ? "Neo4j GraphRAG" : isVbpl ? "VBPL Auto-Update" : recordLabel}</strong>
           </nav>
           <div className="admin-shell-header-actions">
-            <span className="admin-dataset-tag"><i className="admin-live-dot" aria-hidden="true" />{isGraph ? "Neo4j Live Graph" : isVbpl ? "VBPL Live Sync" : "Active Release"}</span>
+            <span className="admin-dataset-tag"><i className="admin-live-dot" aria-hidden="true" />{isFeedback ? "Anonymous Feedback" : isGraph ? "Neo4j Live Graph" : isVbpl ? "VBPL Live Sync" : "Active Release"}</span>
             <div className="admin-profile"><span>{initials || <AdminIcon name="user" />}</span><div><strong>{user?.displayName || "Quản trị viên"}</strong><small>{user?.email || "Admin"}</small></div></div>
             <button className="admin-header-logout" type="button" onClick={handleLogout}><AdminIcon name="logout" /><span>Đăng xuất</span></button>
           </div>
         </header>
-        <div className="admin-shell-content">{children}</div>
+        <div className="admin-shell-content">
+          <div style={{ padding: "12px 26px 0" }}>
+            <DevPersonaSwitcher />
+          </div>
+          {children}
+        </div>
       </div>
     </div>
   );
@@ -95,6 +111,7 @@ function AdminIcon({ name }: { name: AdminIconName }) {
   const paths: Record<AdminIconName, ReactNode> = {
     archive: <><path d="M4 7h16v13H4z"/><path d="M3 4h18v3H3zM9 11h6"/></>,
     chevron: <path d="m9 18 6-6-6-6"/>,
+    feedback: <><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M9 10h6M12 7v6"/></>,
     graph: <><circle cx="5" cy="12" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="m7 11 9-4M7 13l9 4"/></>,
     logout: <><path d="M10 5H5v14h5M14 8l4 4-4 4M8 12h10"/></>,
     queue: <><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></>,

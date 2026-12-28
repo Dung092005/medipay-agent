@@ -14,6 +14,17 @@ export function getApiUrl(): string {
 const apiUrl = getApiUrl();
 const AUTH_STORAGE_KEY = "bhyt_auth_user";
 const AUTH_EXPIRED_EVENT = "medipay:auth-expired";
+const DEV_PERSONA_STORAGE_KEY = "medipay_dev_persona";
+
+function readDevPersona(): string {
+  if (typeof window === "undefined") return "user-a";
+  try {
+    const val = window.localStorage.getItem(DEV_PERSONA_STORAGE_KEY) || "user-a";
+    return val === "user-b" || val === "admin" ? val : "user-a";
+  } catch {
+    return "user-a";
+  }
+}
 
 function notifyAuthExpired(): void {
   if (typeof window === "undefined") return;
@@ -49,7 +60,18 @@ async function authorizationHeaders(forceRefresh = false): Promise<Record<string
     // Fall back to direct Google OAuth session token stored in localStorage.
   }
   const storedToken = readStoredIdToken();
-  return storedToken ? { Authorization: `Bearer ${storedToken}` } : {};
+  if (storedToken) {
+    return { Authorization: `Bearer ${storedToken}` };
+  }
+  try {
+    const { authBypassEnabled } = await import("./firebase");
+    if (authBypassEnabled) {
+      return { "X-Dev-Persona": readDevPersona() };
+    }
+  } catch {
+    // ignore
+  }
+  return {};
 }
 
 export type ChatCitation = {
@@ -133,11 +155,31 @@ export type ConversationTurn = {
 type ApiError = {
   code?: string;
   message?: string;
+  detail?: string;
 };
+
+export class ApiHttpError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "ApiHttpError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function readApiHttpError(response: Response, fallback: string): Promise<ApiHttpError> {
+  const error = (await response.json().catch(() => null)) as ApiError | null;
+  const message = error?.message || error?.detail || fallback;
+  return new ApiHttpError(message, response.status, error?.code);
+}
 
 async function authenticatedRequest(path: string, init: RequestInit = {}): Promise<Response> {
   const authHeaders = await authorizationHeaders();
-  const baseHeaders: Record<string, string> = init.body ? { "Content-Type": "application/json" } : {};
+  const isFormData = typeof FormData !== "undefined" && init.body instanceof FormData;
+  const baseHeaders: Record<string, string> = init.body && !isFormData ? { "Content-Type": "application/json" } : {};
   let response = await fetch(`${apiUrl}${path}`, {
     ...init,
     headers: { ...baseHeaders, ...authHeaders, ...(init.headers ?? {}) },
@@ -202,9 +244,13 @@ export async function deleteConversation(conversationId: string): Promise<void> 
 }
 
 async function adminRequest(path: string, init: RequestInit = {}): Promise<Response> {
+  const isFormData = typeof FormData !== "undefined" && init.body instanceof FormData;
   return authenticatedRequest(path, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
+    headers: {
+      ...(init.body && !isFormData ? { "Content-Type": "application/json" } : {}),
+      ...(init.headers ?? {}),
+    },
   });
 }
 
@@ -891,4 +937,260 @@ export async function fetchTimelineDocumentPreview(
     throw new Error(await readTimelineError(response, "Không thể đọc trích đoạn văn bản"));
   }
   return (await response.json()) as TimelineDocumentPreviewResponse;
+}
+
+/* ── Anonymous Feedback (/feedback & /admin/feedback) ────────────────── */
+
+export type FeedbackType = "question" | "feedback";
+export type FeedbackStatus = "pending" | "answered";
+export type FeedbackSender = "user" | "admin";
+
+export type FeedbackAttachment = {
+  attachment_id: string;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+};
+
+export type FeedbackMessage = {
+  message_id: string;
+  thread_id: string;
+  sender: FeedbackSender;
+  content: string;
+  created_at: string;
+  edited_at: string | null;
+  attachments: FeedbackAttachment[];
+};
+
+export type FeedbackThreadSummary = {
+  thread_id: string;
+  type: FeedbackType;
+  title: string;
+  status: FeedbackStatus;
+  version: number;
+  pending_since: string | null;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+  first_message_preview: string;
+  last_message_preview: string;
+  last_sender: FeedbackSender;
+  has_attachments: boolean;
+};
+
+export type FeedbackThreadDetail = {
+  thread_id: string;
+  type: FeedbackType;
+  title: string;
+  status: FeedbackStatus;
+  version: number;
+  pending_since: string | null;
+  created_at: string;
+  updated_at: string;
+  messages: FeedbackMessage[];
+};
+
+export async function fetchMyFeedbackThreads(signal?: AbortSignal): Promise<FeedbackThreadSummary[]> {
+  const response = await authenticatedRequest("/api/v1/feedback/mine", { cache: "no-store", signal });
+  if (!response.ok) {
+    throw await readApiHttpError(response, "Không thể tải danh sách hỏi đáp");
+  }
+  const data: unknown = await response.json();
+  return Array.isArray(data) ? (data as FeedbackThreadSummary[]) : [];
+}
+
+export async function fetchFeedbackThread(threadId: string, signal?: AbortSignal): Promise<FeedbackThreadDetail> {
+  const response = await authenticatedRequest(`/api/v1/feedback/${encodeURIComponent(threadId)}`, {
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    throw await readApiHttpError(response, "Không thể tải nội dung cuộc trao đổi");
+  }
+  return (await response.json()) as FeedbackThreadDetail;
+}
+
+export async function createFeedbackThread(
+  type: FeedbackType,
+  content: string,
+  files: File[],
+): Promise<FeedbackThreadDetail> {
+  const form = new FormData();
+  form.append("type", type);
+  form.append("content", content);
+  for (const file of files) {
+    form.append("files", file);
+  }
+  const response = await authenticatedRequest("/api/v1/feedback", {
+    method: "POST",
+    body: form,
+  });
+  if (!response.ok) {
+    throw await readApiHttpError(response, "Không thể gửi hỏi đáp & góp ý");
+  }
+  return (await response.json()) as FeedbackThreadDetail;
+}
+
+export async function sendFeedbackMessage(
+  threadId: string,
+  content: string,
+  files: File[],
+): Promise<FeedbackThreadDetail> {
+  const form = new FormData();
+  form.append("content", content);
+  for (const file of files) {
+    form.append("files", file);
+  }
+  const response = await authenticatedRequest(`/api/v1/feedback/${encodeURIComponent(threadId)}/messages`, {
+    method: "POST",
+    body: form,
+  });
+  if (!response.ok) {
+    throw await readApiHttpError(response, "Không thể gửi tin nhắn");
+  }
+  return (await response.json()) as FeedbackThreadDetail;
+}
+
+export async function editFeedbackMessage(
+  messageId: string,
+  content: string,
+  keepAttachmentIds: string[],
+  files: File[],
+  expectedVersion?: number,
+): Promise<FeedbackThreadDetail> {
+  const form = new FormData();
+  form.append("content", content);
+  form.append("keep_attachment_ids", JSON.stringify(keepAttachmentIds));
+  if (expectedVersion !== undefined) {
+    form.append("expected_version", String(expectedVersion));
+  }
+  for (const file of files) {
+    form.append("files", file);
+  }
+  const response = await authenticatedRequest(`/api/v1/feedback/messages/${encodeURIComponent(messageId)}`, {
+    method: "PATCH",
+    body: form,
+  });
+  if (!response.ok) {
+    throw await readApiHttpError(response, "Không thể chỉnh sửa câu hỏi");
+  }
+  return (await response.json()) as FeedbackThreadDetail;
+}
+
+export async function deleteFeedbackMessage(
+  messageId: string,
+  expectedVersion?: number,
+): Promise<FeedbackThreadDetail> {
+  const qs = expectedVersion !== undefined ? `?expected_version=${encodeURIComponent(String(expectedVersion))}` : "";
+  const response = await authenticatedRequest(`/api/v1/feedback/messages/${encodeURIComponent(messageId)}${qs}`, {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    throw await readApiHttpError(response, "Không thể xóa tin nhắn");
+  }
+  return (await response.json()) as FeedbackThreadDetail;
+}
+
+export async function deleteFeedbackThread(threadId: string): Promise<void> {
+  const response = await authenticatedRequest(`/api/v1/feedback/${encodeURIComponent(threadId)}`, {
+    method: "DELETE",
+  });
+  if (!response.ok && response.status !== 204) {
+    throw await readApiHttpError(response, "Không thể xóa câu hỏi");
+  }
+}
+
+export async function fetchFeedbackAttachment(attachmentId: string, isAdmin = false): Promise<Blob> {
+  const prefix = isAdmin ? "/api/v1/admin/feedback/attachments" : "/api/v1/feedback/attachments";
+  const response = await authenticatedRequest(`${prefix}/${encodeURIComponent(attachmentId)}`, {
+    method: "GET",
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw await readApiHttpError(response, "Không thể tải tệp đính kèm");
+  }
+  return await response.blob();
+}
+
+export async function fetchAdminFeedbackThreads(
+  status: "all" | FeedbackStatus = "all",
+  type: "all" | FeedbackType = "all",
+  signal?: AbortSignal,
+): Promise<FeedbackThreadSummary[]> {
+  const qs = new URLSearchParams({ status, type });
+  const response = await adminRequest(`/api/v1/admin/feedback?${qs.toString()}`, {
+    method: "GET",
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    throw await readApiHttpError(response, "Không thể tải danh sách hỏi đáp");
+  }
+  const data: unknown = await response.json();
+  return Array.isArray(data) ? (data as FeedbackThreadSummary[]) : [];
+}
+
+export async function fetchAdminFeedbackPendingCount(signal?: AbortSignal): Promise<number> {
+  const response = await adminRequest("/api/v1/admin/feedback/pending-count", {
+    method: "GET",
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    throw await readApiHttpError(response, "Không thể tải số lượng câu hỏi chờ trả lời");
+  }
+  const payload = (await response.json()) as { pending_count?: number };
+  return Number(payload.pending_count ?? 0);
+}
+
+export async function fetchAdminFeedbackThread(threadId: string, signal?: AbortSignal): Promise<FeedbackThreadDetail> {
+  const response = await adminRequest(`/api/v1/admin/feedback/${encodeURIComponent(threadId)}`, {
+    method: "GET",
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    throw await readApiHttpError(response, "Không thể tải chi tiết cuộc trao đổi");
+  }
+  return (await response.json()) as FeedbackThreadDetail;
+}
+
+export async function replyAdminFeedbackThread(
+  threadId: string,
+  content: string,
+  expectedVersion: number,
+  files: File[],
+): Promise<FeedbackThreadDetail> {
+  const form = new FormData();
+  form.append("content", content);
+  form.append("expected_version", String(expectedVersion));
+  for (const file of files) {
+    form.append("files", file);
+  }
+  const response = await adminRequest(`/api/v1/admin/feedback/${encodeURIComponent(threadId)}/reply`, {
+    method: "POST",
+    body: form,
+  });
+  if (!response.ok) {
+    throw await readApiHttpError(response, "Không thể gửi phản hồi");
+  }
+  return (await response.json()) as FeedbackThreadDetail;
+}
+
+export async function closeAdminFeedbackThread(
+  threadId: string,
+  expectedVersion?: number,
+): Promise<FeedbackThreadDetail> {
+  const form = new FormData();
+  if (expectedVersion !== undefined) {
+    form.append("expected_version", String(expectedVersion));
+  }
+  const response = await adminRequest(`/api/v1/admin/feedback/${encodeURIComponent(threadId)}/close`, {
+    method: "POST",
+    body: form,
+  });
+  if (!response.ok) {
+    throw await readApiHttpError(response, "Không thể đóng chờ phản hồi");
+  }
+  return (await response.json()) as FeedbackThreadDetail;
 }

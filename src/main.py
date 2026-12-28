@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -14,6 +15,8 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from src.api.auth_routes import router as auth_router
 from src.api.developer import router as developer_router
+from src.api.feedback_routes import router as feedback_router
+from src.api.graph_routes import router as graph_router
 from src.api.limits import (
     CostQuota,
     InMemoryCostQuota,
@@ -22,7 +25,6 @@ from src.api.limits import (
     RedisCostQuota,
     RedisRateLimiter,
 )
-from src.api.graph_routes import router as graph_router
 from src.api.routes import router
 from src.api.timeline_routes import router as timeline_router
 from src.api.vbpl_routes import router as vbpl_router
@@ -46,6 +48,15 @@ _GUARDED_POST_PATHS = frozenset(
         "/api/v1/chat/completions",
     }
 )
+_FEEDBACK_UPLOAD_PATTERNS = (
+    ("POST", re.compile(r"^/api/v1/feedback$")),
+    ("PATCH", re.compile(r"^/api/v1/feedback/messages/[^/]+$")),
+    ("POST", re.compile(r"^/api/v1/admin/feedback/[^/]+/reply$")),
+)
+
+
+def _is_feedback_upload_request(method: str, path: str) -> bool:
+    return any(m == method and pattern.fullmatch(path) for m, pattern in _FEEDBACK_UPLOAD_PATTERNS)
 
 
 class _BodyLimitExceededError(Exception):
@@ -104,6 +115,35 @@ app = FastAPI(
 )
 
 
+def _enforce_body_limit(request: Request, max_bytes: int, request_id: str) -> JSONResponse | None:
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            oversized = int(content_length) > max_bytes
+        except ValueError:
+            oversized = True
+        if oversized:
+            response = _error_response(request, 413, "request_too_large", "Request body is too large")
+            response.headers["X-Request-ID"] = request_id
+            return response
+    # Content-Length is optional for chunked uploads. Wrap ASGI receive so
+    # the limit is enforced before FastAPI/Pydantic buffers the full body.
+    original_receive = request._receive
+    received_bytes = 0
+
+    async def limited_receive():
+        nonlocal received_bytes
+        message = await original_receive()
+        if message.get("type") == "http.request":
+            received_bytes += len(message.get("body", b""))
+            if received_bytes > max_bytes:
+                raise _BodyLimitExceededError
+        return message
+
+    request._receive = limited_receive
+    return None
+
+
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next):
     global _rate_limiter, _cost_quota
@@ -114,32 +154,10 @@ async def request_id_middleware(request: Request, call_next):
     try:
         if request.method == "POST" and request.url.path in _GUARDED_POST_PATHS:
             settings = get_settings()
+            limited = _enforce_body_limit(request, settings.max_request_body_bytes, request_id)
+            if limited is not None:
+                return limited
             content_length = request.headers.get("content-length")
-            if content_length:
-                try:
-                    oversized = int(content_length) > settings.max_request_body_bytes
-                except ValueError:
-                    oversized = True
-                if oversized:
-                    response = _error_response(request, 413, "request_too_large", "Request body is too large")
-                    response.headers["X-Request-ID"] = request_id
-                    return response
-            # Content-Length is optional for chunked uploads. Wrap ASGI
-            # receive so the limit is enforced before Pydantic buffers the
-            # complete request body.
-            original_receive = request._receive
-            received_bytes = 0
-
-            async def limited_receive():
-                nonlocal received_bytes
-                message = await original_receive()
-                if message.get("type") == "http.request":
-                    received_bytes += len(message.get("body", b""))
-                    if received_bytes > settings.max_request_body_bytes:
-                        raise _BodyLimitExceededError
-                return message
-
-            request._receive = limited_receive
             identity = request.headers.get("x-api-key") or request.headers.get("authorization", "")
             if not identity:
                 identity = request.client.host if request.client else "unknown"
@@ -162,6 +180,11 @@ async def request_id_middleware(request: Request, call_next):
                 response.headers["Retry-After"] = str(settings.cost_quota_window_seconds)
                 response.headers["X-Request-ID"] = request_id
                 return response
+        elif _is_feedback_upload_request(request.method, request.url.path):
+            settings = get_settings()
+            limited = _enforce_body_limit(request, settings.feedback_max_upload_bytes, request_id)
+            if limited is not None:
+                return limited
         response = await call_next(request)
     except _BodyLimitExceededError:
         response = _error_response(request, 413, "request_too_large", "Request body is too large")
@@ -192,7 +215,7 @@ app.add_middleware(
     allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Request-ID", "Authorization", "X-API-Key", "Idempotency-Key", "X-VBPL-Sync-Token"],
+    allow_headers=["Content-Type", "X-Request-ID", "Authorization", "X-API-Key", "Idempotency-Key", "X-VBPL-Sync-Token", "X-Dev-Persona"],
     expose_headers=["X-Request-ID", "Retry-After"],
 )
 
@@ -263,6 +286,7 @@ async def unexpected_error_handler(request: Request, error: Exception):
 app.include_router(router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(developer_router, prefix="/api/v1")
+app.include_router(feedback_router, prefix="/api/v1")
 app.include_router(vbpl_router, prefix="/api/v1")
 app.include_router(graph_router, prefix="/api/v1")
 app.include_router(timeline_router, prefix="/api/v1")

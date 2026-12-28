@@ -19,4 +19,7 @@ qdrant-client==1.19.0
 redis>=5.0.0,<6
 tiktoken>=0.7.0,<1
 google-genai>=2.20.0
+python-multipart>=0.0.12,<1
+Pillow>=10.0.0,<13
+pypdf>=5.0.0,<8
 
