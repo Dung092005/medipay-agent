@@ -50,6 +50,7 @@ _GUARDED_POST_PATHS = frozenset(
 )
 _FEEDBACK_UPLOAD_PATTERNS = (
     ("POST", re.compile(r"^/api/v1/feedback$")),
+    ("POST", re.compile(r"^/api/v1/feedback/[^/]+/messages$")),
     ("PATCH", re.compile(r"^/api/v1/feedback/messages/[^/]+$")),
     ("POST", re.compile(r"^/api/v1/admin/feedback/[^/]+/reply$")),
 )

@@ -17,7 +17,7 @@ const unavailableModules: { label: string; description: string; icon: AdminIconN
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, signOut } = useAuth();
+  const { user, signOut, authBypass } = useAuth();
   const { pendingCount, selectedReview } = useReviewQueue();
   const { pendingCount: feedbackPendingCount } = useAdminFeedback();
 
@@ -97,9 +97,11 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
         <div className="admin-shell-content">
-          <div style={{ padding: "12px 26px 0" }}>
-            <DevPersonaSwitcher />
-          </div>
+          {authBypass ? (
+            <div style={{ padding: "12px 26px 0" }}>
+              <DevPersonaSwitcher />
+            </div>
+          ) : null}
           {children}
         </div>
       </div>
